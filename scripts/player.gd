@@ -451,6 +451,8 @@ func switch_weapon(i: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if GS.touch != null:
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not dead:
 		var s := 0.0022 * (0.42 if aiming else 1.0)
 		yaw -= event.relative.x * s
@@ -529,6 +531,21 @@ func _process(delta: float) -> void:
 		if respawn_t <= 0.0:
 			_respawn()
 		return
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	if touch_on:
+		var ld: Vector2 = GS.touch.take_look()
+		if ld != Vector2.ZERO:
+			var ts := 0.0042 * (0.45 if aiming else 1.0)
+			yaw -= ld.x * ts
+			pitch = clamp(pitch - ld.y * ts, -1.45, 1.45)
+		if GS.touch.take_tap("reload"):
+			start_reload()
+		if GS.touch.take_tap("switch"):
+			switch_weapon((weapon_i + 1) % WEAPONS.size())
+		if GS.touch.take_tap("grenade"):
+			throw_grenade()
+		if GS.touch.take_tap("interact"):
+			toggle_vehicle()
 	if in_vehicle != null:
 		if viewmodel:
 			viewmodel.visible = false
@@ -541,15 +558,15 @@ func _process(delta: float) -> void:
 		cam.fov = lerp(cam.fov, 82.0, delta * 6.0)
 		rotation.y = yaw + flinch.x
 		head.rotation.x = clamp(pitch + flinch.y, -1.5, 1.5)
-		if is_instance_valid(in_vehicle) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		if is_instance_valid(in_vehicle) and ((touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))):
 			in_vehicle.try_fire(cam.global_position, -cam.global_transform.basis.z, get_rid(), get_tree().current_scene)
 		return
 	if viewmodel:
 		viewmodel.visible = true
 
 	var w := cfg()
-	aiming = force_ads or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-	var sprinting_now := Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_physical_key_pressed(KEY_W) and velocity.length() > 6.0
+	aiming = force_ads or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) or (touch_on and GS.touch.is_held("ads"))
+	var sprinting_now: bool = ((Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_physical_key_pressed(KEY_W)) or (touch_on and GS.touch.move.y > 0.86)) and velocity.length() > 6.0
 	var target_fov: float = float(w["ads_fov"]) if aiming else (88.0 if sprinting_now else 80.0)
 	cam.fov = lerp(cam.fov, target_fov, delta * (15.0 if aiming else 8.0))
 	if guard_t > 0.0:
@@ -583,8 +600,8 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_R):
 		start_reload()
 
-	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	var fire_now := trigger if bool(w["auto"]) else (trigger and not trigger_prev)
+	var trigger: bool = (touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	var fire_now: bool = trigger if bool(w["auto"]) else (trigger and not trigger_prev)
 	trigger_prev = trigger
 	if fire_now and fire_cd <= 0.0:
 		try_fire()
@@ -622,9 +639,10 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif Input.is_physical_key_pressed(KEY_SPACE):
+	elif Input.is_physical_key_pressed(KEY_SPACE) or (touch_on and GS.touch.is_held("jump")):
 		velocity.y = JUMP_V
 
 	var dir := Vector3.ZERO
@@ -636,10 +654,14 @@ func _physics_process(delta: float) -> void:
 		dir.x -= 1.0
 	if Input.is_physical_key_pressed(KEY_D):
 		dir.x += 1.0
+	if touch_on:
+		var mv: Vector2 = GS.touch.move
+		dir.x += mv.x
+		dir.z -= mv.y
 	dir = dir.normalized().rotated(Vector3.UP, yaw)
 
 	var crouching := Input.is_physical_key_pressed(KEY_CTRL)
-	var sprinting := Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_physical_key_pressed(KEY_W)
+	var sprinting: bool = (Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_physical_key_pressed(KEY_W)) or (touch_on and GS.touch.move.y > 0.86)
 	var speed := CROUCH if crouching else (SPRINT if sprinting else WALK)
 	if aiming:
 		speed = minf(speed, 3.4)
