@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>FRONTLINE — 校园城区攻防战</title>
+	<meta name="description" content="基于 Godot 4.8 的第一人称据点攻防游戏：三张可轮换地图、六把可切换武器、可驾驶载具、补给空投与自建地图编辑器。">
+	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' fill='%23d2a24e' transform='rotate(45 8 8)'/%3E%3C/svg%3E">
+	<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+	<header class="nav" id="top">
+		<div class="nav-inner">
+			<a class="brand" href="#top">
+				<span class="brand-mark"></span>
+				<span class="brand-name">FRONTLINE</span>
+			</a>
+			<nav class="nav-links">
+				<a href="#maps">战场</a>
+				<a href="#features">玩法</a>
+				<a href="#gallery">截图</a>
+				<a href="#controls">操作</a>
+			</nav>
+			<div class="nav-cta">
+				<a class="btn btn-ghost" href="https://github.com/" target="_blank" rel="noopener">源码</a>
+				<a class="btn btn-solid" href="web/index.html">在线试玩</a>
+			</div>
+		</div>
+	</header>
+
+	<section class="hero">
+		<div class="hero-bg" aria-hidden="true"></div>
+		<div class="hero-overlay" aria-hidden="true"></div>
+		<div class="hero-content">
+			<p class="hero-eyebrow">Godot 4.8 · 第一人称据点攻防</p>
+			<h1 class="hero-title">FRONTLINE</h1>
+			<p class="hero-sub">沿校园、老城与港口三条战线推进，逐栋建筑争夺据点。武器、载具、补给与手雷全部就位，开局即可投入交火。</p>
+			<div class="hero-actions">
+				<a class="btn btn-solid btn-lg" href="web/index.html">进入战场</a>
+				<a class="btn btn-outline btn-lg" href="#maps">浏览地图</a>
+			</div>
+			<ul class="hero-stats">
+				<li><strong>3</strong><span>轮换地图</span></li>
+				<li><strong>6</strong><span>可切换武器</span></li>
+				<li><strong>2</strong><span>可驾驶载具</span></li>
+				<li><strong>1</strong><span>自建地图编辑器</span></li>
+			</ul>
+		</div>
+		<div class="hero-scroll" aria-hidden="true"></div>
+	</section>
+
+	<section class="band">
+		<div class="band-inner">
+			<span>链式据点争夺</span><i></i>
+			<span>战场补给与空投</span><i></i>
+			<span>掩体与植被遮挡</span><i></i>
+			<span>回合积分结算</span>
+		</div>
+	</section>
+
+	<section class="section" id="maps">
+		<div class="section-head reveal">
+			<h2>三条战线</h2>
+			<p>每张地图都有独立的出生点、据点链与建筑布局，攻防节奏随地形变化。</p>
+		</div>
+		<div class="card-grid cols-3">
+			<article class="card reveal">
+				<div class="card-media"><img src="assets/img/hero.jpg" alt="校园城区俯瞰"></div>
+				<div class="card-body">
+					<h3>校园城区</h3>
+					<p>红砖教学楼夹道、操场与篮球场分列校门两侧，环形沙袋与混凝土掩体覆盖整条据点链。</p>
+				</div>
+			</article>
+			<article class="card reveal">
+				<div class="card-media"><img src="assets/img/oldtown.jpg" alt="老城街区"></div>
+				<div class="card-body">
+					<h3>老城街区</h3>
+					<p>窄巷与连片民居交错，视线被墙体反复切割，适合推进与卡点交替。</p>
+				</div>
+			</article>
+			<article class="card reveal">
+				<div class="card-media"><img src="assets/img/harbor.jpg" alt="港口码头"></div>
+				<div class="card-body">
+					<h3>港口码头</h3>
+					<p>仓库、集装箱与岸线构成开阔交火区，载具机动与远程压制价值更高。</p>
+				</div>
+			</article>
+		</div>
+	</section>
+
+	<section class="section section-alt" id="features">
+		<div class="section-head reveal">
+			<h2>玩法系统</h2>
+			<p>从交火到补给，再到战后结算，一套完整的攻防闭环。</p>
+		</div>
+		<div class="card-grid cols-3">
+			<article class="tile reveal">
+				<div class="tile-ic">◈</div>
+				<h3>链式据点攻防</h3>
+				<p>沿据点链依次推进，圈内兵力决定占领进度；己方据点失守则会持续承压。</p>
+			</article>
+			<article class="tile reveal">
+				<div class="tile-ic">▰</div>
+				<h3>六把武器</h3>
+				<p>手枪、冲锋枪、步枪、霰弹、机枪与狙击可随时切换，带距离衰减与备弹管理。</p>
+			</article>
+			<article class="tile reveal">
+				<div class="tile-ic">▲</div>
+				<h3>可驾驶载具</h3>
+				<p>载具配有车体血条与车载机枪，低重心设定减少翻车，可在据点间快速转移。</p>
+			</article>
+			<article class="tile reveal">
+				<div class="tile-ic">✚</div>
+				<h3>补给与空投</h3>
+				<p>弹药箱、医疗箱沿路刷新，定时空投伞降至战场；亲手击杀与占领据点计入积分。</p>
+			</article>
+			<article class="tile reveal">
+				<div class="tile-ic">●</div>
+				<h3>手雷与投掷物</h3>
+				<p>抛物线投掷，落地溅射伤敌与载具，用于清理掩体后目标。</p>
+			</article>
+			<article class="tile reveal">
+				<div class="tile-ic">✎</div>
+				<h3>地图编辑器</h3>
+				<p>在编辑器内摆放建筑、掩体与出生点，保存为自定义地图并在开局直接选用。</p>
+			</article>
+		</div>
+	</section>
+
+	<section class="section" id="gallery">
+		<div class="section-head reveal">
+			<h2>战场截图</h2>
+		</div>
+		<div class="gallery">
+			<figure class="reveal"><img src="assets/img/aerial.jpg" alt="城区俯瞰视角"></figure>
+			<figure class="reveal"><img src="assets/img/menu.jpg" alt="战备大厅界面"></figure>
+			<figure class="reveal"><img src="assets/img/fight.jpg" alt="阵地交火画面"></figure>
+		</div>
+	</section>
+
+	<section class="section section-alt" id="controls">
+		<div class="section-head reveal">
+			<h2>操作方式</h2>
+		</div>
+		<div class="controls reveal">
+			<div class="control-col">
+				<dl>
+					<dt>W A S D</dt><dd>移动</dd>
+					<dt>鼠标</dt><dd>视角与瞄准</dd>
+					<dt>左键</dt><dd>射击</dd>
+					<dt>R</dt><dd>更换弹匣</dd>
+					<dt>Shift</dt><dd>奔跑</dd>
+				</dl>
+			</div>
+			<div class="control-col">
+				<dl>
+					<dt>1 – 6 / Q</dt><dd>切换武器</dd>
+					<dt>G</dt><dd>投掷手雷</dd>
+					<dt>F</dt><dd>上下载具</dd>
+					<dt>Esc</dt><dd>暂停 / 返回大厅</dd>
+					<dt>出生点选择</dt><dd>阵亡后在己方据点间部署</dd>
+				</dl>
+			</div>
+		</div>
+	</section>
+
+	<footer class="footer">
+		<div class="footer-inner">
+			<div>
+				<p class="brand-name">FRONTLINE</p>
+				<p>Godot 4.8 构建 · 无后端联机 · 本地单机对战 AI</p>
+			</div>
+			<div class="footer-meta">
+				<span>许可：MIT</span>
+				<a href="#top">回到顶部</a>
+			</div>
+		</div>
+	</footer>
+
+	<script src="assets/app.js"></script>
+</body>
+</html>

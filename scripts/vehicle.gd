@@ -1,0 +1,257 @@
+class_name Vehicle
+extends VehicleBody3D
+
+const MAX_HP := 600.0
+const ENGINE := 2600.0
+const REVERSE := 1500.0
+const STEER_MAX := 0.42
+
+var hp := MAX_HP
+var dead := false
+var driver = null
+var world
+var fire_cd := 0.0
+var ammo := 600
+var turret: Node3D
+var muzzle: OmniLight3D
+var muzzle_t := 0.0
+var parts: Array = []
+var throttle_override := 0.0
+var right_t := 0.0
+
+
+func _ready() -> void:
+	mass = 1500.0
+	collision_layer = 1
+	collision_mask = 1
+	add_to_group("vehicles")
+	# 低重心：翻车概率大减
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0.0, 0.18, 0.0)
+	# 防侧倾：加大悬挂阻尼与刚度
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(2.1, 1.3, 4.3)
+	cs.shape = bs
+	cs.position = Vector3(0.0, 0.95, 0.0)
+	add_child(cs)
+	# 四个轮子：前两轮转向，四轮驱动，悬挂偏硬（军用越野车手感）
+	for w in [
+		[-1.02, 0.46, 1.42, true], [1.02, 0.46, 1.42, true],
+		[-1.02, 0.46, -1.42, false], [1.02, 0.46, -1.42, false],
+	]:
+		var wh := VehicleWheel3D.new()
+		wh.position = Vector3(w[0], w[1], w[2])
+		wh.wheel_radius = 0.44
+		wh.wheel_rest_length = 0.22
+		wh.suspension_travel = 0.26
+		wh.suspension_stiffness = 42.0
+		wh.suspension_max_force = 12000.0
+		wh.damping_compression = 1.3
+		wh.damping_relaxation = 2.1
+		wh.wheel_friction_slip = 4.0
+		wh.wheel_roll_influence = 0.12
+		wh.use_as_steering = w[3]
+		wh.use_as_traction = true
+		add_child(wh)
+	_build_visual()
+
+
+func _build_visual() -> void:
+	var camo := Mats.pbr("Ground037", 4.0, Color(0.30, 0.34, 0.24), 1.8)
+	var dark := Mats.flat(Color(0.09, 0.10, 0.09), 0.7)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.06, 0.10, 0.12)
+	glass.metallic = 0.6
+	glass.roughness = 0.08
+	_box(self, Vector3(2.05, 0.75, 4.2), Vector3(0, 0.82, 0), camo)
+	_box(self, Vector3(1.86, 0.62, 1.85), Vector3(0, 1.45, 0.25), camo)
+	_box(self, Vector3(1.88, 0.42, 1.1), Vector3(0, 1.50, -0.78), glass)
+	_box(self, Vector3(1.60, 0.40, 0.06), Vector3(0, 1.48, 1.20), dark)
+	_box(self, Vector3(1.90, 0.22, 0.34), Vector3(0, 0.72, -2.15), dark)
+	_box(self, Vector3(1.90, 0.22, 0.34), Vector3(0, 0.72, 2.15), dark)
+	_box(self, Vector3(1.3, 0.28, 1.3), Vector3(0, 1.90, 0.35), dark)
+	# 轮毂外观（与物理轮同位）
+	var tyre := Mats.flat(Color(0.06, 0.06, 0.06), 0.9)
+	for w in [Vector3(-1.02, 0.46, 1.42), Vector3(1.02, 0.46, 1.42), Vector3(-1.02, 0.46, -1.42), Vector3(1.02, 0.46, -1.42)]:
+		var c := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.44
+		cm.bottom_radius = 0.44
+		cm.height = 0.30
+		cm.radial_segments = 14
+		c.mesh = cm
+		c.material_override = tyre
+		c.rotation_degrees.z = 90.0
+		c.position = w
+		add_child(c)
+	_turret()
+
+
+func _turret() -> void:
+	turret = Node3D.new()
+	turret.position = Vector3(0, 2.02, 0.35)
+	add_child(turret)
+	var metal := Mats.metal(5.0, Color(0.14, 0.15, 0.15))
+	_box(turret, Vector3(0.30, 0.22, 0.75), Vector3(0, 0.12, -0.25), metal)
+	var barrel := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.045
+	bc.bottom_radius = 0.045
+	bc.height = 0.95
+	bc.radial_segments = 10
+	barrel.mesh = bc
+	barrel.material_override = metal
+	barrel.rotation_degrees.x = 90.0
+	barrel.position = Vector3(0, 0.14, -1.05)
+	turret.add_child(barrel)
+	_box(turret, Vector3(0.46, 0.30, 0.50), Vector3(0, 0.30, -0.05), Mats.flat(Color(0.12, 0.13, 0.12), 0.8))
+	muzzle = OmniLight3D.new()
+	muzzle.light_color = Color(1.0, 0.78, 0.42)
+	muzzle.light_energy = 0.0
+	muzzle.omni_range = 12.0
+	muzzle.position = Vector3(0, 0.14, -1.5)
+	turret.add_child(muzzle)
+
+
+func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+func _physics_process(delta: float) -> void:
+	if fire_cd > 0.0:
+		fire_cd -= delta
+	if muzzle_t > 0.0:
+		muzzle_t -= delta
+		if muzzle != null:
+			muzzle.light_energy = lerp(muzzle.light_energy, 0.0, delta * 16.0)
+	if dead:
+		engine_force = 0.0
+		brake = 20.0
+		return
+	if driver == null:
+		engine_force = 0.0
+		brake = 6.0
+		steering = move_toward(steering, 0.0, delta * 2.0)
+		return
+	var th := 0.0
+	if Input.is_physical_key_pressed(KEY_W):
+		th += 1.0
+	if Input.is_physical_key_pressed(KEY_S):
+		th -= 1.0
+	if throttle_override != 0.0:
+		th = throttle_override
+	var st := 0.0
+	if Input.is_physical_key_pressed(KEY_A):
+		st -= 1.0
+	if Input.is_physical_key_pressed(KEY_D):
+		st += 1.0
+	var fwd := linear_velocity.dot(-global_transform.basis.z)
+	var steer_lim: float = STEER_MAX * clampf(1.0 - absf(fwd) / 20.0, 0.14, 1.0)
+	steering = move_toward(steering, st * steer_lim, delta * 1.9)
+	# 车身倾斜时施加回正力矩；彻底翻过来就自动扶正
+	var up := global_transform.basis.y
+	if up.y < 0.96 and up.y > 0.15:
+		var axis := up.cross(Vector3.UP)
+		if axis.length() > 0.001:
+			apply_torque(axis.normalized() * mass * 40.0 * (1.0 - up.y))
+		right_t = 0.0
+	elif up.y <= 0.15:
+		right_t += delta
+		if right_t > 0.7:
+			right_t = 0.0
+			_flip_upright()
+	else:
+		right_t = 0.0
+	if Input.is_physical_key_pressed(KEY_SPACE):
+		engine_force = 0.0
+		brake = 45.0
+		return
+	if absf(th) > 0.01:
+		# 上坡/重载时强制力衰减：速度越高推力越小（拟真功率限制）
+		var limit: float = 30.0 if th > 0.0 else -10.0
+		var ratio: float = clampf(1.0 - absf(fwd) / absf(limit), 0.0, 1.0)
+		engine_force = -th * (ENGINE if th > 0.0 else REVERSE) * (0.35 + 0.65 * ratio)
+		brake = 0.0
+	else:
+		engine_force = 0.0
+		brake = 2.4
+	if driver != null and driver.is_inside_tree():
+		var ydiff: float = wrapf(driver.yaw - rotation.y, -PI, PI)
+		if turret != null:
+			turret.rotation.y = lerp(turret.rotation.y, ydiff, delta * 10.0)
+
+
+func _flip_upright() -> void:
+	var yw := rotation.y
+	global_transform = Transform3D(Basis(Vector3.UP, yw), global_position + Vector3(0, 1.1, 0))
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	if world != null:
+		world.feed.append("载具已自动扶正")
+
+
+func try_fire(origin: Vector3, dir: Vector3, exclude_rid: RID, world_ref) -> void:
+	if dead or fire_cd > 0.0:
+		return
+	fire_cd = 0.07
+	muzzle_t = 0.05
+	if muzzle != null:
+		muzzle.light_energy = 4.0
+	if world_ref != null:
+		world_ref.spawn_tracer(origin + dir * 1.2, origin + dir * 120.0)
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 320.0)
+	q.exclude = [exclude_rid, get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var col = hit.get("collider")
+	if col != null and col != self and col.has_method("take_damage"):
+		col.take_damage(75.0, self)
+	# 机炮弹片溅射
+	var hp: Vector3 = hit.get("position")
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if is_instance_valid(s) and not s.dead and s != col:
+			var d: float = s.global_position.distance_to(hp)
+			if d < 2.6:
+				s.take_damage(55.0 * (1.0 - d / 2.6), self)
+
+
+func take_damage(dmg: float, from = null, _dir := Vector3.ZERO) -> void:
+	if dead:
+		return
+	hp -= dmg
+	if hp <= 0.0:
+		_explode()
+
+
+func _explode() -> void:
+	dead = true
+	engine_force = 0.0
+	if driver != null:
+		var d = driver
+		d.exit_vehicle(true)
+		d.take_damage(55.0, null)
+	for c in get_children():
+		if c is MeshInstance3D:
+			c.visible = false
+	var fire := OmniLight3D.new()
+	fire.light_color = Color(1.0, 0.55, 0.2)
+	fire.light_energy = 8.0
+	fire.omni_range = 16.0
+	fire.position = Vector3(0, 1.6, 0)
+	add_child(fire)
+	if world != null:
+		world.feed.append("载具被摧毁")
+	var tw := create_tween()
+	tw.tween_property(fire, "light_energy", 0.0, 2.2)
+	tw.tween_callback(queue_free)

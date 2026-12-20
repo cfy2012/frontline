@@ -1,0 +1,12 @@
+.godot/
+export.cfg
+*.translation
+build/
+dist/
+assets/dl/
+docs/
+site/web/
+*.log
+probe.png
+.DS_Store
+Thumbs.db

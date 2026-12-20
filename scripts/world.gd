@@ -1,0 +1,2157 @@
+extends Node3D
+
+const MAP := 800.0
+const LEVEL := "res://scenes/level.tscn"
+const ENEMY_SPAWN := Vector3(242, 0.05, -132)
+const ALLY_SPAWN := Vector3(176, 0.05, 132)
+const ALLY_MAX := 6
+const ENEMY_MAX := 5
+const CAP_POS := Vector3(241.6, 0, 24.9)
+const CAP_R := 8.0
+const SCORE_MAX := 200.0
+
+var obstacles: Array = []
+var nav: NavGrid
+var player: Player
+var hud: Control
+var kills := 0
+var losses := 0
+var wave_t := 0.0
+var bake_mode := false
+
+var cap_prog := 0.0
+var cap_team := 0
+var score_us := 0.0
+var score_them := 0.0
+var game_over := false
+var won := false
+var ring_mat: StandardMaterial3D
+var beam_mat: StandardMaterial3D
+var tracer_mat: StandardMaterial3D
+var win_mat: StandardMaterial3D
+var win_box: BoxMesh
+var trim_mat: StandardMaterial3D
+var lit_mat: StandardMaterial3D
+var feed: Array = []
+var map_def: Dictionary = {}
+var ally_spawn := Vector3(191.6, 0.2, 132.0)
+var enemy_spawn := Vector3(242, 0.05, -132)
+var ally_yaw := 0.0
+var sectors: Array = []
+var sector_i := 0
+var cap_pos := Vector3(241.6, 0, 24.9)
+var cap_r := 8.0
+var tickets_us := 300.0
+var time_left := 3600.0
+var zone_root: Node3D
+var env_res: Environment
+var sun_node: DirectionalLight3D
+var editor
+var edit_blocks: Array = []
+var edit_nodes: Array = []
+var prev_player_dead := false
+var vehicles: Array = []
+var captured: Array = []
+var p_score := 0
+var pickups: Array = []
+var airdrop_t := 55.0
+var front_point := Vector3.ZERO
+var front_yaw := 0.0
+var deploy_idx := 0
+var pause_layer: CanvasLayer
+var paused_flag := false
+
+const BLOCKS := [
+	[-30.0, -30.0, 18.0, 14.0, 8.0, Color(0.40, 0.38, 0.35)],
+	[10.0, -32.0, 22.0, 12.0, 6.0, Color(0.44, 0.41, 0.37)],
+	[35.0, -20.0, 12.0, 16.0, 9.0, Color(0.36, 0.35, 0.33)],
+	[-40.0, 5.0, 10.0, 20.0, 5.0, Color(0.42, 0.39, 0.35)],
+	[-8.0, -8.0, 14.0, 10.0, 4.5, Color(0.46, 0.43, 0.38)],
+	[20.0, 8.0, 16.0, 12.0, 7.0, Color(0.38, 0.36, 0.33)],
+	[-25.0, 25.0, 14.0, 12.0, 6.0, Color(0.43, 0.40, 0.36)],
+	[15.0, 35.0, 20.0, 10.0, 5.0, Color(0.41, 0.38, 0.34)],
+	[40.0, 30.0, 10.0, 14.0, 8.0, Color(0.37, 0.35, 0.32)],
+	[-45.0, -8.0, 7.0, 7.0, 2.6, Color(0.30, 0.34, 0.33)],
+	[-18.0, 8.0, 6.0, 6.0, 2.4, Color(0.32, 0.36, 0.34)],
+	[4.0, 22.0, 6.0, 6.0, 2.4, Color(0.31, 0.35, 0.33)],
+	[30.0, -6.0, 5.0, 5.0, 2.2, Color(0.33, 0.31, 0.29)],
+	[-2.0, 40.0, 12.0, 6.0, 3.2, Color(0.40, 0.37, 0.33)],
+	[-12.0, -20.0, 5.0, 12.0, 1.4, Color(0.35, 0.33, 0.30)],
+	[16.0, -14.0, 12.0, 1.4, 1.4, Color(0.35, 0.33, 0.30)],
+	[-34.0, 12.0, 1.4, 14.0, 1.4, Color(0.35, 0.33, 0.30)],
+	[-64.0, -56.0, 22.0, 14.0, 9.0, Color(0.40, 0.38, 0.35)],
+	[-92.0, -30.0, 16.0, 20.0, 10.0, Color(0.38, 0.36, 0.33)],
+	[-88.0, -72.0, 20.0, 16.0, 7.0, Color(0.42, 0.39, 0.35)],
+	[-52.0, -92.0, 18.0, 12.0, 8.0, Color(0.39, 0.37, 0.34)],
+	[52.0, -92.0, 16.0, 12.0, 7.0, Color(0.41, 0.38, 0.34)],
+	[84.0, -70.0, 20.0, 16.0, 11.0, Color(0.37, 0.35, 0.32)],
+	[-64.0, 52.0, 18.0, 14.0, 7.0, Color(0.41, 0.38, 0.34)],
+	[-92.0, 64.0, 20.0, 16.0, 10.0, Color(0.38, 0.36, 0.33)],
+	[-58.0, 88.0, 16.0, 12.0, 6.0, Color(0.43, 0.40, 0.36)],
+	[-96.0, 100.0, 16.0, 14.0, 8.0, Color(0.39, 0.37, 0.34)],
+	[64.0, 70.0, 18.0, 14.0, 8.0, Color(0.40, 0.38, 0.35)],
+	[94.0, 70.0, 16.0, 16.0, 9.0, Color(0.37, 0.35, 0.32)],
+	[58.0, 96.0, 16.0, 12.0, 7.0, Color(0.42, 0.39, 0.35)],
+	[94.0, 104.0, 16.0, 12.0, 8.0, Color(0.38, 0.36, 0.33)],
+	[58.0, -10.0, 22.0, 14.0, 12.0, Color(0.40, 0.38, 0.35)],
+	[58.0, 12.0, 22.0, 14.0, 9.0, Color(0.42, 0.39, 0.35)],
+	[88.0, -12.0, 18.0, 16.0, 14.0, Color(0.37, 0.35, 0.32)],
+	[90.0, 12.0, 18.0, 18.0, 10.0, Color(0.41, 0.38, 0.34)],
+	[177.5, -84.9, 94.0, 23.5, 17.0, Color(0.19, 0.20, 0.22), "dark"],
+	[148.3, -36.6, 21.6, 73.0, 17.0, Color(0.70, 0.27, 0.15), "teach"],
+	[190.2, -38.3, 83.9, 24.9, 17.0, Color(0.70, 0.27, 0.15), "teach"],
+	[287.6, -92.5, 95.8, 27.9, 18.0, Color(0.70, 0.27, 0.15), "teach"],
+	[330.1, -78.8, 16.2, 29.2, 17.0, Color(0.70, 0.27, 0.15), "teach"],
+	[231.7, -89.4, 18.1, 43.3, 15.0, Color(0.70, 0.27, 0.15), "teach"],
+	[182.1, 20.2, 54.1, 39.0, 13.0, Color(0.16, 0.32, 0.25)],
+	[132.0, -170.0, 22.0, 16.0, 88.0, Color(0.78, 0.72, 0.60), "tower"],
+	[160.0, -172.0, 22.0, 16.0, 94.0, Color(0.82, 0.76, 0.64), "tower"],
+	[190.0, -168.0, 22.0, 16.0, 90.0, Color(0.76, 0.70, 0.58), "tower"],
+	[220.0, -172.0, 22.0, 16.0, 96.0, Color(0.80, 0.74, 0.62), "tower"],
+	[250.0, -168.0, 22.0, 16.0, 86.0, Color(0.78, 0.72, 0.60), "tower"],
+	[280.0, -170.0, 22.0, 16.0, 92.0, Color(0.82, 0.76, 0.64), "tower"],
+	[312.0, -168.0, 22.0, 16.0, 88.0, Color(0.76, 0.70, 0.58), "tower"],
+	[342.0, -172.0, 22.0, 16.0, 94.0, Color(0.80, 0.74, 0.62), "tower"],
+	[146.0, -198.0, 22.0, 16.0, 92.0, Color(0.78, 0.72, 0.60), "tower"],
+	[178.0, -200.0, 22.0, 16.0, 98.0, Color(0.80, 0.74, 0.62), "tower"],
+	[210.0, -198.0, 22.0, 16.0, 90.0, Color(0.76, 0.70, 0.58), "tower"],
+	[242.0, -200.0, 22.0, 16.0, 96.0, Color(0.82, 0.76, 0.64), "tower"],
+	[274.0, -198.0, 22.0, 16.0, 92.0, Color(0.78, 0.72, 0.60), "tower"],
+	[306.0, -200.0, 22.0, 16.0, 94.0, Color(0.80, 0.74, 0.62), "tower"],
+	[338.0, -198.0, 22.0, 16.0, 88.0, Color(0.76, 0.70, 0.58), "tower"],
+]
+
+const PROPS := [
+	["concrete_road_barrier", Vector3(-12.0, 0.0, 34.0), 8.0],
+	["concrete_road_barrier", Vector3(-6.0, 0.0, 34.0), 2.0],
+	["concrete_road_barrier", Vector3(12.0, 0.0, 26.0), 96.0],
+	["concrete_road_barrier", Vector3(18.0, 0.0, 26.0), 88.0],
+	["concrete_road_barrier", Vector3(-20.0, 0.0, -2.0), 0.0],
+	["concrete_road_barrier", Vector3(2.0, 0.0, -24.0), 4.0],
+	["concrete_road_barrier", Vector3(8.0, 0.0, -22.0), 14.0],
+	["wooden_military_crate", Vector3(8.0, 0.0, 16.0), 12.0],
+	["wooden_military_crate", Vector3(9.4, 0.0, 17.1), 32.0],
+	["wooden_military_crate", Vector3(8.4, 0.0, 18.4), 62.0],
+	["wooden_military_crate", Vector3(-4.0, 0.0, 30.0), 20.0],
+	["wooden_military_crate", Vector3(-3.0, 0.0, 32.0), 74.0],
+	["plastic_crate_01", Vector3(-24.0, 0.0, 14.0), 0.0],
+	["plastic_crate_01", Vector3(-23.0, 0.0, 15.2), 40.0],
+	["Barrel_01", Vector3(-16.0, 0.0, 20.0), 0.0],
+	["Barrel_01", Vector3(-15.2, 0.0, 21.4), 0.0],
+	["Barrel_01", Vector3(26.0, 0.0, -4.0), 0.0],
+	["Barrel_01", Vector3(27.2, 0.0, -2.6), 0.0],
+	["Barrel_01", Vector3(-6.0, 0.0, -16.0), 0.0],
+	["concrete_road_barrier", Vector3(-8.0, 0.0, 80.0), 0.0],
+	["concrete_road_barrier", Vector3(10.0, 0.0, 78.0), 90.0],
+	["concrete_road_barrier", Vector3(-6.0, 0.0, -78.0), 0.0],
+	["wooden_military_crate", Vector3(12.0, 0.0, -80.0), 15.0],
+	["Barrel_01", Vector3(20.0, 0.0, 82.0), 0.0],
+	["Barrel_01", Vector3(-20.0, 0.0, -82.0), 0.0],
+	["plastic_crate_01", Vector3(38.0, 0.0, 44.0), 0.0],
+	["wooden_military_crate", Vector3(38.0, 0.0, -44.0), 45.0],
+	["concrete_road_barrier", Vector3(-4.0, 0.0, 62.0), 4.0],
+	["concrete_road_barrier", Vector3(4.0, 0.0, -60.0), 4.0],
+]
+
+
+func _ready() -> void:
+	if bake_mode:
+		return
+	randomize()
+	if GS.edit_mode:
+		if GS.edit_slot != "":
+			map_def = _load_custom_def(GS.edit_slot)
+		else:
+			map_def = Maps.blank()
+		if map_def.is_empty():
+			map_def = Maps.blank()
+		edit_blocks = map_def.get("blocks", []).duplicate(true)
+		edit_nodes.clear()
+	elif GS.custom_map != "":
+		map_def = _load_custom_def(GS.custom_map)
+		if map_def.is_empty():
+			map_def = Maps.def(GS.map_id)
+	else:
+		map_def = Maps.def(GS.map_id)
+
+	ally_spawn = map_def.get("ally", ally_spawn)
+	enemy_spawn = map_def.get("enemy", enemy_spawn)
+	ally_yaw = float(map_def.get("ally_yaw", 0.0))
+	sectors.clear()
+	for sd in map_def.get("sectors", []):
+		var sp: Vector3
+		if sd[0] is Vector3:
+			sp = sd[0]
+		else:
+			sp = Vector3(float(sd[0][0]), 0.0, float(sd[0][1]))
+		sectors.append([sp, float(sd[1]), String(sd[2])])
+
+	_setup_env()
+	_setup_audio()
+	_build_ground()
+	var i := 0
+	for b in BLOCKS:
+		if map_def.get("only_old", false) and i > 34:
+			break
+		_add_block(b, i)
+		i += 1
+	for p in PROPS:
+		_add_prop(p[0], p[1], p[2])
+	if map_def.get("campus", false):
+		_build_dressing()
+		_build_campus()
+	if map_def.get("gen", "") == "oldtown":
+		_build_oldtown()
+	elif map_def.get("gen", "") == "harbor":
+		_build_harbor()
+	if map_def.get("skyline", true):
+		_build_skyline()
+	i = 500
+	for cb in edit_blocks:
+		var before := get_child_count()
+		_add_block(cb, i)
+		edit_nodes.append(get_children().slice(before))
+		i += 1
+	_setup_postfx()
+	apply_quality(GS.quality)
+	if not GS.edit_mode:
+		_build_sector_cover()
+	nav = NavGrid.new(MAP, 1.6, obstacles)
+	_spawn_player()
+	if GS.start_weapon > 0:
+		player.switch_weapon(clampi(GS.start_weapon, 0, Player.WEAPONS.size() - 1))
+	if GS.edit_mode:
+		_setup_editor()
+		return
+	_build_capture_zone()
+	_apply_sector(0)
+	_spawn_wave(6)
+	for k in range(6):
+		var p2 := ally_spawn + Vector3(k * 2.6, 0.0, randf_range(-1.2, 1.2))
+		_spawn_soldier(0, p2)
+	_spawn_vehicles()
+	_spawn_pickup("ammo", ally_spawn + Vector3(4, 0, 2))
+	_spawn_pickup("med", ally_spawn + Vector3(-4, 0, -2))
+	_spawn_pickup("ammo", cap_pos + Vector3(9, 0, 0))
+	_spawn_pickup("med", cap_pos + Vector3(-9, 0, 0))
+	if GS.battle_min <= 0.0:
+		time_left = 359999.0
+	else:
+		time_left = GS.battle_min * 60.0
+	tickets_us = 300.0
+	_setup_hud()
+
+
+
+func start_match() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if hud != null:
+		hud.visible = true
+
+
+func _setup_env() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	var sk: Array = map_def.get("sky", [Color(0.10, 0.16, 0.30), Color(0.74, 0.60, 0.50), Color(0.26, 0.22, 0.19)])
+	sky_mat.sky_top_color = sk[0]
+	sky_mat.sky_horizon_color = sk[1]
+	sky_mat.ground_horizon_color = sk[2]
+	sky_mat.sun_angle_max = 10.0
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = float(map_def.get("ambient", 0.36))
+	env.fog_enabled = true
+	env.fog_light_color = map_def.get("fog", Color(0.52, 0.56, 0.64))
+	env.fog_density = float(map_def.get("fog_density", 0.0005))
+	env.fog_sky_affect = 0.6
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = float(map_def.get("exposure", 1.05))
+	env.ssao_enabled = true
+	env.ssao_intensity = 1.5
+	env.ssao_radius = 1.2
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.12
+	env.adjustment_enabled = true
+	env.adjustment_saturation = float(map_def.get("saturation", 1.18))
+	env.adjustment_contrast = 1.08
+	we.environment = env
+	add_child(we)
+	env_res = env
+
+	var sun := DirectionalLight3D.new()
+	var srot: Vector3 = map_def.get("sun_rot", Vector3(-24.0, -40.0, 0.0))
+	sun.rotation_degrees = srot
+	sun.light_energy = float(map_def.get("sun_energy", 2.5))
+	sun.light_color = map_def.get("sun_color", Color(1.0, 0.84, 0.66))
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 300.0
+	add_child(sun)
+	sun_node = sun
+
+
+func apply_quality(q: int) -> void:
+	if env_res == null:
+		return
+	var vp := get_viewport()
+	match q:
+		0:
+			env_res.ssao_enabled = false
+			env_res.glow_enabled = false
+			if sun_node != null:
+				sun_node.shadow_enabled = false
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+				vp.scaling_3d_scale = 0.85
+		1:
+			env_res.ssao_enabled = false
+			env_res.glow_enabled = true
+			if sun_node != null:
+				sun_node.shadow_enabled = true
+				sun_node.directional_shadow_max_distance = 200.0
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+				vp.scaling_3d_scale = 1.0
+		2:
+			env_res.ssao_enabled = true
+			env_res.glow_enabled = true
+			if sun_node != null:
+				sun_node.shadow_enabled = true
+				sun_node.directional_shadow_max_distance = 300.0
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_2X
+				vp.scaling_3d_scale = 1.0
+		_:
+			env_res.ssao_enabled = true
+			env_res.ssao_intensity = 1.9
+			env_res.glow_enabled = true
+			env_res.glow_intensity = 0.7
+			if sun_node != null:
+				sun_node.shadow_enabled = true
+				sun_node.directional_shadow_max_distance = 430.0
+				sun_node.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_4X
+				vp.scaling_3d_scale = 1.0
+
+
+
+func _build_ground() -> void:
+	var g: Array = map_def.get("ground", ["Gravel043", 0.05, Color(0.66, 0.63, 0.56)])
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1000, 1000)
+	pm.subdivide_width = 8
+	pm.subdivide_depth = 8
+	mi.mesh = pm
+	mi.material_override = Mats.pbr(String(g[0]), float(g[1]), g[2])
+	add_child(mi)
+
+	if map_def.get("id", "songnan") == "songnan":
+		var road := MeshInstance3D.new()
+		var rm := PlaneMesh.new()
+		rm.size = Vector2(18, 250)
+		road.mesh = rm
+		road.material_override = Mats.pbr("Asphalt033", 0.08, Color(0.85, 0.85, 0.86))
+		road.position = Vector3(0, 0.012, 0)
+		add_child(road)
+
+		var dash := Mats.flat(Color(0.44, 0.43, 0.40), 0.95)
+		for k in range(17):
+			var dm := MeshInstance3D.new()
+			var db := BoxMesh.new()
+			db.size = Vector3(0.16, 0.012, 3.0)
+			dm.mesh = db
+			dm.material_override = dash
+			dm.position = Vector3(0.0, 0.018, -104.0 + k * 13.0)
+			add_child(dm)
+	else:
+		var road2 := MeshInstance3D.new()
+		var rm2 := PlaneMesh.new()
+		rm2.size = Vector2(18, 780)
+		road2.mesh = rm2
+		road2.material_override = Mats.pbr("Asphalt033", 0.08, Color(0.62, 0.62, 0.63))
+		road2.position = Vector3(0, 0.012, 0)
+		add_child(road2)
+		var dash2 := Mats.flat(Color(0.80, 0.80, 0.76), 0.9)
+		for k in range(30):
+			var dm2 := MeshInstance3D.new()
+			var db2 := BoxMesh.new()
+			db2.size = Vector3(0.18, 0.012, 3.2)
+			dm2.mesh = db2
+			dm2.material_override = dash2
+			dm2.position = Vector3(0.0, 0.018, -370.0 + k * 26.0)
+			add_child(dm2)
+
+	if map_def.get("gen", "") == "harbor":
+		var water := MeshInstance3D.new()
+		var wm := PlaneMesh.new()
+		wm.size = Vector2(1000, 260)
+		water.mesh = wm
+		water.material_override = Mats.flat(Color(0.10, 0.22, 0.30), 0.10, 0.4)
+		water.position = Vector3(0, 0.06, -470)
+		add_child(water)
+		var quay := MeshInstance3D.new()
+		var qb := BoxMesh.new()
+		qb.size = Vector3(1000, 1.4, 3.0)
+		quay.mesh = qb
+		quay.material_override = Mats.pbr("Concrete034", 0.5, Color(0.58, 0.58, 0.58))
+		quay.position = Vector3(0, 0.7, -340)
+		add_child(quay)
+
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(1000, 1, 1000)
+	cs.shape = bs
+	cs.position.y = -0.5
+	body.add_child(cs)
+	add_child(body)
+
+
+
+func _collect_obstacles(root: Node) -> void:
+	for n in root.find_children("*", "StaticBody3D", true, false):
+		var sb := n as StaticBody3D
+		for c in sb.get_children():
+			if c is CollisionShape3D and c.shape is BoxShape3D:
+				var bs: BoxShape3D = c.shape
+				var sx: float = bs.size.x * sb.scale.x
+				var sz: float = bs.size.z * sb.scale.z
+				if sx > 100.0 or sz > 100.0:
+					continue
+				var p := sb.global_position + (c as CollisionShape3D).position
+				obstacles.append(Rect2(Vector2(p.x, p.z), Vector2(sx, sz)))
+
+
+func _add_block(b: Array, idx: int) -> void:
+	var x: float = b[0]
+	var z: float = b[1]
+	var w: float = b[2]
+	var d: float = b[3]
+	var h: float = b[4]
+	var col: Color = b[5]
+	var tag := ""
+	if b.size() > 6:
+		tag = b[6]
+
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(w, h, d)
+	mi.mesh = bm
+	if idx % 5 == 3:
+		mi.material_override = Mats.metal(0.5, Color(0.42, 0.43, 0.45))
+	else:
+		var dir := "Concrete034" if idx % 2 == 0 else "Concrete016"
+		var tint := Color(col.r, col.g, col.b) * 1.05
+		mi.material_override = Mats.pbr(dir, 0.9, tint, 1.6)
+	mi.position = Vector3(x, h * 0.5, z)
+	if tag == "tower":
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+	if tag == "":
+		_decorate(x, z, w, d, h)
+	else:
+		_facade(x, z, w, d, h, tag)
+
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(w, h, d)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = Vector3(x, h * 0.5, z)
+	add_child(body)
+
+	obstacles.append(Rect2(Vector2(x, z), Vector2(w, d)))
+
+
+func _ensure_mats() -> void:
+	if win_mat != null:
+		return
+	win_mat = StandardMaterial3D.new()
+	win_mat.albedo_color = Color(0.055, 0.07, 0.085)
+	win_mat.metallic = 0.7
+	win_mat.roughness = 0.14
+	trim_mat = Mats.flat(Color(0.26, 0.25, 0.23), 0.9)
+	lit_mat = StandardMaterial3D.new()
+	lit_mat.albedo_color = Color(0.92, 0.74, 0.46)
+	lit_mat.emission_enabled = true
+	lit_mat.emission = Color(1.0, 0.72, 0.40)
+	lit_mat.emission_energy_multiplier = 1.5
+	win_box = BoxMesh.new()
+	win_box.size = Vector3(1.0, 1.0, 1.0)
+
+
+func _facade(x: float, z: float, w: float, d: float, h: float, tag: String) -> void:
+	_ensure_mats()
+	if tag == "teach":
+		_facade_teach(x, z, w, d, h)
+	elif tag == "dark":
+		_facade_dark(x, z, w, d, h)
+	else:
+		_facade_tower(x, z, w, d, h)
+
+
+func _facade_teach(x: float, z: float, w: float, d: float, h: float) -> void:
+	var white := Mats.flat(Color(0.90, 0.88, 0.84), 0.85)
+	var frames: Array = []
+	var glass: Array = []
+	var strips: Array = []
+	var rows := 4
+	var y0 := 2.3
+	var fh := (h - y0 - 0.9) / float(rows)
+	for face: float in [-1.0, 1.0]:
+		var cols: int = clampi(int(w / 4.6), 1, 30)
+		for r in range(rows):
+			var wy := y0 + (r + 0.5) * fh
+			for c in range(cols):
+				var wx := x - w * 0.5 + (c + 0.5) * (w / float(cols))
+				frames.append(Transform3D(Basis().scaled(Vector3(1.95, 1.55, 0.08)), Vector3(wx, wy, z + face * (d * 0.5 + 0.035))))
+				glass.append(Transform3D(Basis().scaled(Vector3(1.60, 1.20, 0.10)), Vector3(wx, wy, z + face * (d * 0.5 + 0.055))))
+		for c in range(cols + 1):
+			var px := x - w * 0.5 + c * (w / float(cols))
+			var pw := 0.75 if (c == 0 or c == cols) else 0.30
+			strips.append(Transform3D(Basis().scaled(Vector3(pw, h - 0.3, 0.12)), Vector3(px, h * 0.5, z + face * (d * 0.5 + 0.03))))
+		var cols2: int = clampi(int(d / 4.6), 1, 30)
+		for r in range(rows):
+			var wy2 := y0 + (r + 0.5) * fh
+			for c in range(cols2):
+				var wz := z - d * 0.5 + (c + 0.5) * (d / float(cols2))
+				frames.append(Transform3D(Basis().scaled(Vector3(0.08, 1.55, 1.95)), Vector3(x + face * (w * 0.5 + 0.035), wy2, wz)))
+				glass.append(Transform3D(Basis().scaled(Vector3(0.10, 1.20, 1.60)), Vector3(x + face * (w * 0.5 + 0.055), wy2, wz)))
+		for c in range(cols2 + 1):
+			var pz := z - d * 0.5 + c * (d / float(cols2))
+			var pw2 := 0.75 if (c == 0 or c == cols2) else 0.30
+			strips.append(Transform3D(Basis().scaled(Vector3(0.12, h - 0.3, pw2)), Vector3(x + face * (w * 0.5 + 0.03), h * 0.5, pz)))
+	_mm(frames, white)
+	_mm(glass, win_mat)
+	_mm(strips, white)
+
+	var base := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(w + 0.16, 1.25, d + 0.16)
+	base.mesh = bb
+	base.material_override = Mats.flat(Color(0.60, 0.58, 0.56), 0.9)
+	base.position = Vector3(x, 0.62, z)
+	add_child(base)
+
+	var cornice := MeshInstance3D.new()
+	var cb2 := BoxMesh.new()
+	cb2.size = Vector3(w + 0.6, 0.55, d + 0.6)
+	cornice.mesh = cb2
+	cornice.material_override = white
+	cornice.position = Vector3(x, h - 0.1, z)
+	add_child(cornice)
+
+	var roof := MeshInstance3D.new()
+	var rb := BoxMesh.new()
+	rb.size = Vector3(w + 0.2, 0.4, d + 0.2)
+	roof.mesh = rb
+	roof.material_override = Mats.pbr("Concrete034", 0.9, Color(0.40, 0.40, 0.39))
+	roof.position = Vector3(x, h + 0.35, z)
+	add_child(roof)
+
+	var door := MeshInstance3D.new()
+	var db := BoxMesh.new()
+	db.size = Vector3(minf(w * 0.22, 10.0), 3.0, 0.25)
+	door.mesh = db
+	door.material_override = Mats.flat(Color(0.09, 0.10, 0.11), 0.5)
+	door.position = Vector3(x, 1.5, z + d * 0.5 + 0.12)
+	add_child(door)
+
+
+func _facade_dark(x: float, z: float, w: float, d: float, h: float) -> void:
+	var grey := Mats.flat(Color(0.62, 0.63, 0.65), 0.8)
+	var frames: Array = []
+	var glass_d: Array = []
+	var glass_l: Array = []
+	var rows := 4
+	var y0 := 2.6
+	var fh := (h - y0 - 0.8) / float(rows)
+	for face: float in [-1.0, 1.0]:
+		var cols: int = clampi(int(w / 5.0), 1, 30)
+		for r in range(rows):
+			var wy := y0 + (r + 0.5) * fh
+			for c in range(cols):
+				var wx := x - w * 0.5 + (c + 0.5) * (w / float(cols))
+				frames.append(Transform3D(Basis().scaled(Vector3(2.9, 2.5, 0.08)), Vector3(wx, wy, z + face * (d * 0.5 + 0.035))))
+				var t := Transform3D(Basis().scaled(Vector3(2.6, 2.2, 0.10)), Vector3(wx, wy, z + face * (d * 0.5 + 0.055)))
+				if randf() < 0.3:
+					glass_l.append(t)
+				else:
+					glass_d.append(t)
+		var cols2: int = clampi(int(d / 5.0), 1, 30)
+		for r in range(rows):
+			var wy2 := y0 + (r + 0.5) * fh
+			for c in range(cols2):
+				var wz := z - d * 0.5 + (c + 0.5) * (d / float(cols2))
+				frames.append(Transform3D(Basis().scaled(Vector3(0.08, 2.5, 2.9)), Vector3(x + face * (w * 0.5 + 0.035), wy2, wz)))
+				var t2 := Transform3D(Basis().scaled(Vector3(0.10, 2.2, 2.6)), Vector3(x + face * (w * 0.5 + 0.055), wy2, wz))
+				if randf() < 0.3:
+					glass_l.append(t2)
+				else:
+					glass_d.append(t2)
+	_mm(frames, grey)
+	_mm(glass_d, win_mat)
+	_mm(glass_l, lit_mat)
+
+	var roof := MeshInstance3D.new()
+	var rb := BoxMesh.new()
+	rb.size = Vector3(w + 0.5, 0.5, d + 0.5)
+	roof.mesh = rb
+	roof.material_override = Mats.flat(Color(0.32, 0.33, 0.35), 0.9)
+	roof.position = Vector3(x, h + 0.15, z)
+	add_child(roof)
+
+	var base := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(w + 0.16, 1.2, d + 0.16)
+	base.mesh = bb
+	base.material_override = Mats.flat(Color(0.14, 0.15, 0.16), 0.9)
+	base.position = Vector3(x, 0.6, z)
+	add_child(base)
+
+
+func _facade_tower(x: float, z: float, w: float, d: float, h: float) -> void:
+	var slab := Mats.flat(Color(0.90, 0.87, 0.80), 0.9)
+	var accent := Mats.flat(Color(0.48, 0.46, 0.45), 0.9)
+	var frames: Array = []
+	var glass_d: Array = []
+	var glass_l: Array = []
+	var rows: int = maxi(int((h - 1.2) / 3.0), 1)
+	var y0 := 1.2
+	var fh := (h - y0 - 0.8) / float(rows)
+	for face: float in [-1.0, 1.0]:
+		var cols: int = clampi(int(w / 2.6), 1, 30)
+		for c in range(cols):
+			var wx := x - w * 0.5 + (c + 0.5) * (w / float(cols))
+			var balc := c % 3 == 1
+			for r in range(rows):
+				var wy := y0 + (r + 0.5) * fh
+				var t := Transform3D(Basis().scaled(Vector3(1.35, 1.45, 0.09)), Vector3(wx, wy, z + face * (d * 0.5 + 0.03)))
+				if randf() < 0.15:
+					glass_l.append(t)
+				else:
+					glass_d.append(t)
+				frames.append(Transform3D(Basis().scaled(Vector3(1.7, 0.10, 0.14)), Vector3(wx, wy - 0.76, z + face * (d * 0.5 + 0.04))))
+				if balc:
+					frames.append(Transform3D(Basis().scaled(Vector3(2.3, 0.16, 0.85)), Vector3(wx, wy - fh * 0.40, z + face * (d * 0.5 + 0.42))))
+					frames.append(Transform3D(Basis().scaled(Vector3(2.3, 0.92, 0.10)), Vector3(wx, wy - fh * 0.40 + 0.54, z + face * (d * 0.5 + 0.82))))
+		for c in range(0, cols, 4):
+			var ax := x - w * 0.5 + c * (w / float(cols)) + 0.2
+			frames.append(Transform3D(Basis().scaled(Vector3(0.55, h - 0.6, 0.14)), Vector3(ax, h * 0.5, z + face * (d * 0.5 + 0.04))))
+		var cols2: int = clampi(int(d / 2.6), 1, 30)
+		for c in range(cols2):
+			var wz := z - d * 0.5 + (c + 0.5) * (d / float(cols2))
+			for r in range(rows):
+				var wy2 := y0 + (r + 0.5) * fh
+				var t2 := Transform3D(Basis().scaled(Vector3(0.09, 1.45, 1.35)), Vector3(x + face * (w * 0.5 + 0.03), wy2, wz))
+				if randf() < 0.15:
+					glass_l.append(t2)
+				else:
+					glass_d.append(t2)
+				frames.append(Transform3D(Basis().scaled(Vector3(0.14, 0.10, 1.7)), Vector3(x + face * (w * 0.5 + 0.04), wy2 - 0.76, wz)))
+	_mm(frames, slab, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_mm(glass_d, win_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_mm(glass_l, lit_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	var cap := MeshInstance3D.new()
+	var cb := BoxMesh.new()
+	cb.size = Vector3(w + 0.5, 0.5, d + 0.5)
+	cap.mesh = cb
+	cap.material_override = slab
+	cap.position = Vector3(x, h + 0.2, z)
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cap)
+
+	var band := MeshInstance3D.new()
+	var bnd := BoxMesh.new()
+	bnd.size = Vector3(w + 0.36, 1.8, d + 0.36)
+	band.mesh = bnd
+	band.material_override = accent
+	band.position = Vector3(x, h - 1.2, z)
+	band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(band)
+
+	var core := MeshInstance3D.new()
+	var kb := BoxMesh.new()
+	kb.size = Vector3(w * 0.34, 3.0, d * 0.42)
+	core.mesh = kb
+	core.material_override = Mats.flat(Color(0.40, 0.39, 0.38), 0.95)
+	core.position = Vector3(x, h + 1.4, z)
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(core)
+
+
+func _decorate(x: float, z: float, w: float, d: float, h: float) -> void:
+	if win_mat == null:
+		win_mat = StandardMaterial3D.new()
+		win_mat.albedo_color = Color(0.055, 0.07, 0.085)
+		win_mat.metallic = 0.7
+		win_mat.roughness = 0.14
+		trim_mat = Mats.flat(Color(0.26, 0.25, 0.23), 0.9)
+		lit_mat = StandardMaterial3D.new()
+		lit_mat.albedo_color = Color(0.92, 0.74, 0.46)
+		lit_mat.emission_enabled = true
+		lit_mat.emission = Color(1.0, 0.72, 0.40)
+		lit_mat.emission_energy_multiplier = 1.5
+		win_box = BoxMesh.new()
+		win_box.size = Vector3(1.0, 1.0, 1.0)
+	if h < 3.2:
+		return
+	var rows: int = clampi(int(h / 3.4), 1, 12)
+	var y0 := 1.7
+	var span := maxf(h - y0 - 0.8, 0.6)
+	var cols: int = clampi(int(w / 3.0), 1, 24)
+	var cols2: int = clampi(int(d / 3.0), 1, 24)
+	var xf_dark: Array = []
+	var xf_lit: Array = []
+	var xf_trim: Array = []
+	for face: float in [-1.0, 1.0]:
+		for r in range(rows):
+			for c in range(cols):
+				var ww: float = minf(0.95, w / float(cols) * 0.42)
+				var wh: float = minf(1.05, span / float(rows) * 0.46)
+				var wx := x - w * 0.5 + (c + 0.5) * (w / float(cols))
+				var wy := y0 + (r + 0.5) * (span / float(rows))
+				var t := Transform3D(Basis().scaled(Vector3(ww, wh, 0.09)), Vector3(wx, wy, z + face * (d * 0.5 + 0.02)))
+				if randf() < 0.22:
+					xf_lit.append(t)
+				else:
+					xf_dark.append(t)
+				xf_trim.append(Transform3D(Basis().scaled(Vector3(ww + 0.16, 0.07, 0.16)), Vector3(wx, wy - wh * 0.5 - 0.04, z + face * (d * 0.5 + 0.03))))
+		for r in range(rows):
+			for c in range(cols2):
+				var ww2: float = minf(0.95, d / float(cols2) * 0.42)
+				var wh2: float = minf(1.05, span / float(rows) * 0.46)
+				var wz := z - d * 0.5 + (c + 0.5) * (d / float(cols2))
+				var wy2 := y0 + (r + 0.5) * (span / float(rows))
+				var t2 := Transform3D(Basis().scaled(Vector3(0.09, wh2, ww2)), Vector3(x + face * (w * 0.5 + 0.02), wy2, wz))
+				if randf() < 0.22:
+					xf_lit.append(t2)
+				else:
+					xf_dark.append(t2)
+				xf_trim.append(Transform3D(Basis().scaled(Vector3(0.16, 0.07, ww2 + 0.16)), Vector3(x + face * (w * 0.5 + 0.03), wy2 - wh2 * 0.5 - 0.04, wz)))
+	_mm(xf_dark, win_mat)
+	_mm(xf_lit, lit_mat)
+	_mm(xf_trim, trim_mat)
+
+	var cap_mi := MeshInstance3D.new()
+	var cap_bm := BoxMesh.new()
+	cap_bm.size = Vector3(w + 0.24, 0.22, d + 0.24)
+	cap_mi.mesh = cap_bm
+	cap_mi.material_override = trim_mat
+	cap_mi.position = Vector3(x, h + 0.02, z)
+	add_child(cap_mi)
+
+	var base_mi := MeshInstance3D.new()
+	var base_bm := BoxMesh.new()
+	base_bm.size = Vector3(w + 0.10, 0.26, d + 0.10)
+	base_mi.mesh = base_bm
+	base_mi.material_override = trim_mat
+	base_mi.position = Vector3(x, 0.13, z)
+	add_child(base_mi)
+
+
+func _mm(list: Array, mat: Material, shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> void:
+	if list.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = win_box
+	mm.instance_count = list.size()
+	for i in range(list.size()):
+		mm.set_instance_transform(i, list[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = shadow
+	add_child(mmi)
+
+
+func _setup_audio() -> void:
+	for k in [["wind", -21.0], ["battle", -19.0]]:
+		var path := "res://assets/audio/%s.wav" % k[0]
+		if not ResourceLoader.exists(path):
+			continue
+		var p := AudioStreamPlayer.new()
+		var st = load(path)
+		if st is AudioStreamWAV:
+			(st as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
+		p.stream = st
+		p.volume_db = float(k[1])
+		add_child(p)
+		p.play()
+
+
+func _setup_postfx() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	var fx: ColorRect = load("res://scripts/postfx.gd").new()
+	layer.add_child(fx)
+
+
+func _build_dressing() -> void:
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var wood := Mats.flat(Color(0.30, 0.24, 0.17), 0.92)
+	var rust := Mats.metal(3.0, Color(0.30, 0.26, 0.22))
+	var steel := Mats.metal(5.0, Color(0.34, 0.35, 0.36))
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+
+	_sandbag_line(Vector3(-7.0, 0, 11.0), 0.0, 6, sand)
+	_sandbag_line(Vector3(10.0, 0, 1.0), 90.0, 5, sand)
+	_sandbag_line(Vector3(1.0, 0, -6.0), 20.0, 5, sand)
+	_sandbag_line(Vector3(-14.0, 0, 26.0), 0.0, 4, sand)
+
+	_container(Vector3(-34.0, 0, 40.0), 8.0, rust)
+	_container(Vector3(-26.0, 0, 41.0), 96.0, steel)
+	_container(Vector3(-30.0, 0, 82.0), 4.0, steel)
+	_container(Vector3(32.0, 0, -84.0), 88.0, rust)
+	_sandbag_line(Vector3(-8.0, 0, 72.0), 0.0, 6, sand)
+	_sandbag_line(Vector3(8.0, 0, -70.0), 0.0, 6, sand)
+	_sandbag_line(Vector3(38.0, 0, 48.0), 0.0, 5, sand)
+	_power_pole(Vector3(12.0, 0, 78.0), 0.0, wood)
+	_power_pole(Vector3(12.0, 0, -78.0), 0.0, wood)
+	_lamp(Vector3(-16.0, 0, 84.0), 0.0, steel)
+	_lamp(Vector3(16.0, 0, -84.0), 180.0, steel)
+
+	for spec in [[Vector3(-46.0, 0, 18.0), 0.0], [Vector3(-46.0, 0, 26.0), 0.0], [Vector3(46.0, 0, -10.0), 90.0]]:
+		_power_pole(spec[0], spec[1], wood)
+	_fence(Vector3(30.0, 0, 46.0), 0.0, 6, steel)
+	_fence(Vector3(-30.0, 0, -40.0), 90.0, 5, steel)
+	_lamp(Vector3(16.0, 0, 34.0), 200.0, steel)
+	_lamp(Vector3(-18.0, 0, -24.0), 20.0, steel)
+	_sign(Vector3(-8.0, 0, 42.0), 10.0, steel)
+
+	for i in range(14):
+		var a := randf() * TAU
+		var r := randf_range(8.0, 46.0)
+		var p := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(randf_range(0.3, 1.1), randf_range(0.08, 0.28), randf_range(0.3, 1.0))
+		mi.mesh = bm
+		mi.material_override = concrete if i % 2 == 0 else sand
+		mi.position = p + Vector3(0, 0.1, 0)
+		mi.rotation = Vector3(randf_range(-0.2, 0.2), randf() * TAU, randf_range(-0.2, 0.2))
+		add_child(mi)
+
+
+func _spot_free(x: float, z: float, margin := 1.5) -> bool:
+	if absf(x) > 388.0 or absf(z) > 388.0:
+		return false
+	var p := Vector2(x, z)
+	for r in obstacles:
+		var half: Vector2 = r.size * 0.5
+		if Rect2(r.position - half, r.size).grow(margin).has_point(p):
+			return false
+		if Rect2(r.position, r.size).grow(margin).has_point(p):
+			return false
+	return true
+
+
+func _barrier(pos: Vector3, yaw: float, w: float, d: float, h: float, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(w, h, d)
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos + Vector3(0, h * 0.5, 0)
+	mi.rotation.y = deg_to_rad(yaw)
+	add_child(mi)
+	var top := MeshInstance3D.new()
+	var tb := BoxMesh.new()
+	tb.size = Vector3(w + 0.14, 0.14, d + 0.14)
+	top.mesh = tb
+	top.material_override = Mats.pbr("Concrete034", 0.9, Color(0.48, 0.47, 0.44), 1.6)
+	top.position = Vector3(0, h * 0.5, 0)
+	mi.add_child(top)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(w, h, d)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = mi.position
+	body.rotation.y = mi.rotation.y
+	add_child(body)
+	var ca: float = absf(cos(deg_to_rad(yaw)))
+	var sa: float = absf(sin(deg_to_rad(yaw)))
+	var ex: float = ca * w + sa * d
+	var ez: float = sa * w + ca * d
+	obstacles.append(Rect2(Vector2(pos.x - ex * 0.5, pos.z - ez * 0.5), Vector2(ex, ez)))
+
+
+func _build_sector_cover() -> void:
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var sheet := Mats.metal(3.0, Color(0.36, 0.38, 0.36))
+	for sd in sectors:
+		var c: Vector3 = sd[0]
+		var rr: float = float(sd[1]) * 0.86
+		for k in range(10):
+			var a: float = float(k) / 10.0 * TAU + 0.22 + float((int(c.x) + int(c.z)) % 5) * 0.12
+			var px: float = c.x + cos(a) * rr
+			var pz: float = c.z + sin(a) * rr
+			if not _spot_free(px, pz, 2.0):
+				continue
+			if k % 3 == 0:
+				_sandbag_line(Vector3(px, 0.0, pz), rad_to_deg(a), 5, sand)
+			elif k % 3 == 1:
+				_barrier(Vector3(px, 0.0, pz), rad_to_deg(a) + 90.0, 3.4, 0.55, 1.35, concrete)
+			else:
+				_barrier(Vector3(px, 0.0, pz), rad_to_deg(a) + 90.0, 2.8, 0.9, 1.9, sheet)
+
+
+func _sandbag_line(pos: Vector3, yaw: float, count: int, mat: Material) -> void:
+	var dir := Vector3(cos(deg_to_rad(yaw)), 0, sin(deg_to_rad(yaw)))
+	var side := Vector3(-dir.z, 0, dir.x)
+	for row in range(3):
+		var n: int = count - row % 2
+		for i in range(n):
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.52, 0.19, 0.30)
+			mi.mesh = bm
+			mi.material_override = mat
+			mi.position = pos + side * (i - n * 0.5) * 0.52 + Vector3(0, 0.10 + row * 0.19, 0) + dir * (row % 2) * 0.12
+			mi.rotation.y = deg_to_rad(yaw) + randf_range(-0.06, 0.06)
+			add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.52 * count, 0.58, 0.38)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = pos + Vector3(0, 0.29, 0)
+	body.rotation.y = deg_to_rad(yaw)
+	add_child(body)
+	obstacles.append(Rect2(Vector2(pos.x, pos.z), Vector2(0.52 * count, 0.38)) if absf(cos(deg_to_rad(yaw))) > 0.5
+		else Rect2(Vector2(pos.x, pos.z), Vector2(0.38, 0.52 * count)))
+
+
+func _container(pos: Vector3, yaw: float, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(6.0, 2.6, 2.4)
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos + Vector3(0, 1.3, 0)
+	mi.rotation.y = deg_to_rad(yaw)
+	add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(6.0, 2.6, 2.4)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = mi.position
+	body.rotation.y = mi.rotation.y
+	add_child(body)
+	var half := Vector2(3.0, 1.2)
+	var c := Vector2(pos.x, pos.z)
+	obstacles.append(Rect2(c - half, half * 2.0))
+
+
+func _power_pole(pos: Vector3, yaw: float, mat: Material) -> void:
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.10
+	cm.bottom_radius = 0.14
+	cm.height = 8.0
+	pole.mesh = cm
+	pole.material_override = mat
+	pole.position = pos + Vector3(0, 4.0, 0)
+	add_child(pole)
+	var arm := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.8, 0.10, 0.10)
+	arm.mesh = bm
+	arm.material_override = mat
+	arm.position = pos + Vector3(0, 7.4, 0)
+	arm.rotation.y = deg_to_rad(yaw)
+	add_child(arm)
+
+
+func _fence(pos: Vector3, yaw: float, segs: int, mat: Material, step := 2.0) -> void:
+	var dir := Vector3(cos(deg_to_rad(yaw)), 0, sin(deg_to_rad(yaw)))
+	var rot := Basis().from_euler(Vector3(0, deg_to_rad(yaw), 0))
+	var posts: Array = []
+	var rails: Array = []
+	for i in range(segs + 1):
+		var p := pos + dir * (i * step) + Vector3(0, 0.85, 0)
+		posts.append(Transform3D(Basis().scaled(Vector3(0.09, 1.7, 0.09)), p))
+	for i in range(segs):
+		for h in [0.55, 1.35]:
+			var r := pos + dir * (i * step + step * 0.5) + Vector3(0, h, 0)
+			rails.append(Transform3D(rot * Basis().scaled(Vector3(step, 0.05, 0.05)), r))
+	_mm(posts, mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_mm(rails, mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+
+func _lamp(pos: Vector3, yaw: float, mat: Material) -> void:
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.07
+	cm.bottom_radius = 0.10
+	cm.height = 5.2
+	pole.mesh = cm
+	pole.material_override = mat
+	pole.position = pos + Vector3(0, 2.6, 0)
+	add_child(pole)
+	var head := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.7, 0.12, 0.28)
+	head.mesh = bm
+	var hm := StandardMaterial3D.new()
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hm.albedo_color = Color(1.0, 0.92, 0.75)
+	hm.emission_enabled = true
+	hm.emission = Color(1.0, 0.88, 0.66)
+	hm.emission_energy_multiplier = 2.2
+	head.material_override = hm
+	head.position = pos + Vector3(cos(deg_to_rad(yaw)) * 0.6, 5.2, sin(deg_to_rad(yaw)) * 0.6)
+	add_child(head)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.86, 0.62)
+	light.light_energy = 2.2
+	light.omni_range = 14.0
+	light.position = head.position + Vector3(0, -0.2, 0)
+	add_child(light)
+
+
+func _sign(pos: Vector3, yaw: float, mat: Material) -> void:
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.04
+	cm.bottom_radius = 0.05
+	cm.height = 2.6
+	pole.mesh = cm
+	pole.material_override = mat
+	pole.position = pos + Vector3(0, 1.3, 0)
+	add_child(pole)
+	var panel := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.2, 0.75, 0.06)
+	panel.mesh = bm
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.72, 0.68, 0.24)
+	pm.roughness = 0.7
+	panel.material_override = pm
+	panel.position = pos + Vector3(0, 2.3, 0)
+	panel.rotation.y = deg_to_rad(yaw)
+	add_child(panel)
+
+
+func _build_campus() -> void:
+	var pond := Mats.pbr("Concrete016", 0.9, Color(0.62, 0.59, 0.54), 1.5)
+	var dark := Mats.metal(2.0, Color(0.20, 0.21, 0.22))
+	var line := Mats.flat(Color(0.88, 0.88, 0.85), 0.9)
+	var white := Mats.flat(Color(0.92, 0.92, 0.92), 0.6)
+	var cx := 325.5
+	var cz := 17.5
+	var fz := 21.5
+
+	# 道路：南侧群力第二大道、东侧朗江路
+	var road_mat := Mats.pbr("Asphalt033", 0.08, Color(0.85, 0.85, 0.86))
+	_flat_strip(Vector3(250.0, 0.012, 132.0), Vector3(300.0, 0.02, 14.0), road_mat)
+	_flat_strip(Vector3(390.0, 0.012, 0.0), Vector3(12.0, 0.02, 260.0), road_mat)
+	var dash := Mats.flat(Color(0.88, 0.88, 0.84), 0.95)
+	for k in range(19):
+		_flat_strip(Vector3(112.0 + k * 15.0, 0.024, 132.0), Vector3(3.0, 0.012, 0.18), dash)
+	for k in range(17):
+		_flat_strip(Vector3(390.0, 0.024, -120.0 + k * 15.0), Vector3(0.18, 0.012, 3.0), dash)
+
+	# 跑道：椭圆环
+	var track := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 11.0
+	tm.outer_radius = 15.0
+	tm.rings = 72
+	tm.ring_segments = 10
+	track.mesh = tm
+	track.material_override = Mats.flat(Color(0.62, 0.27, 0.18), 0.95)
+	track.position = Vector3(cx, 0.03, cz)
+	track.scale = Vector3(3.517, 0.012, 5.41)
+	add_child(track)
+	for lr in [11.9, 12.8, 13.7, 14.6]:
+		var ln := MeshInstance3D.new()
+		var lt := TorusMesh.new()
+		lt.inner_radius = lr
+		lt.outer_radius = lr + 0.10
+		lt.rings = 72
+		lt.ring_segments = 4
+		ln.mesh = lt
+		ln.material_override = white
+		ln.position = Vector3(cx, 0.055, cz)
+		ln.scale = Vector3(3.517, 0.05, 5.41)
+		add_child(ln)
+
+	# 草坪 + 修剪条纹
+	var field := MeshInstance3D.new()
+	var fp := PlaneMesh.new()
+	fp.size = Vector2(70.3, 94.7)
+	field.mesh = fp
+	field.material_override = Mats.flat(Color(0.15, 0.36, 0.14), 0.95)
+	field.position = Vector3(cx, 0.026, fz)
+	add_child(field)
+	for k in range(10):
+		if k % 2 == 0:
+			_flat_strip(Vector3(cx, 0.032, fz + k * 9.47 - 42.6), Vector3(69.8, 0.008, 9.0), Mats.flat(Color(0.21, 0.47, 0.19), 0.95))
+
+	# 白线：边线、中线、中圈、禁区、球门
+	_flat_strip(Vector3(cx, 0.05, fz - 45.35), Vector3(66.3, 0.014, 0.3), line)
+	_flat_strip(Vector3(cx, 0.05, fz + 45.35), Vector3(66.3, 0.014, 0.3), line)
+	_flat_strip(Vector3(cx - 33.15, 0.05, fz), Vector3(0.3, 0.014, 91.0), line)
+	_flat_strip(Vector3(cx + 33.15, 0.05, fz), Vector3(0.3, 0.014, 91.0), line)
+	_flat_strip(Vector3(cx, 0.05, fz), Vector3(66.3, 0.014, 0.3), line)
+	var circ := MeshInstance3D.new()
+	var ct := TorusMesh.new()
+	ct.inner_radius = 8.9
+	ct.outer_radius = 9.2
+	ct.rings = 56
+	ct.ring_segments = 6
+	circ.mesh = ct
+	circ.material_override = line
+	circ.position = Vector3(cx, 0.05, fz)
+	circ.scale = Vector3(1.0, 0.08, 1.0)
+	add_child(circ)
+	for sdir in [-1.0, 1.0]:
+		var zb: float = fz + sdir * 45.35
+		_flat_strip(Vector3(cx, 0.05, zb - sdir * 16.5), Vector3(40.3, 0.014, 0.3), line)
+		_flat_strip(Vector3(cx - 20.15, 0.05, zb - sdir * 8.25), Vector3(0.3, 0.014, 16.5), line)
+		_flat_strip(Vector3(cx + 20.15, 0.05, zb - sdir * 8.25), Vector3(0.3, 0.014, 16.5), line)
+		var gz: float = fz + sdir * 45.8
+		_flat_strip(Vector3(cx - 3.66, 1.22, gz), Vector3(0.2, 2.44, 0.2), white)
+		_flat_strip(Vector3(cx + 3.66, 1.22, gz), Vector3(0.2, 2.44, 0.2), white)
+		_flat_strip(Vector3(cx, 2.44, gz), Vector3(7.5, 0.2, 0.2), white)
+
+	# 彩色球场：四块竖条（蓝红红蓝）
+	var court_x := 192.9
+	var court_z := 60.6
+	var cols := [Color(0.24, 0.46, 0.74), Color(0.72, 0.20, 0.18), Color(0.72, 0.20, 0.18), Color(0.24, 0.46, 0.74)]
+	for ci in range(4):
+		var px := court_x - 21.7 + ci * 14.47
+		var cu := MeshInstance3D.new()
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(13.9, 38.6)
+		cu.mesh = pm
+		cu.material_override = Mats.flat(cols[ci], 0.9)
+		cu.position = Vector3(px, 0.024, court_z)
+		add_child(cu)
+		_flat_strip(Vector3(px, 0.045, court_z - 19.3), Vector3(13.9, 0.014, 0.22), line)
+		_flat_strip(Vector3(px, 0.045, court_z + 19.3), Vector3(13.9, 0.014, 0.22), line)
+		_flat_strip(Vector3(px, 0.045, court_z), Vector3(13.9, 0.014, 0.22), line)
+	_flat_strip(Vector3(court_x - 28.95, 0.045, court_z), Vector3(0.22, 0.014, 38.6), line)
+	_flat_strip(Vector3(court_x + 28.95, 0.045, court_z), Vector3(0.22, 0.014, 38.6), line)
+	for dx in [-14.47, 0.0, 14.47]:
+		_flat_strip(Vector3(court_x + dx, 0.045, court_z), Vector3(0.22, 0.014, 38.6), line)
+
+	# 中央灰色广场 + 体育馆深色屋顶
+	_flat_strip(Vector3(241.6, 0.014, 24.9), Vector3(56.8, 0.02, 104.1), Mats.pbr("Concrete016", 1.2, Color(0.50, 0.50, 0.48), 1.5))
+	_flat_strip(Vector3(182.1, 13.06, 20.2), Vector3(52.5, 0.3, 37.4), Mats.flat(Color(0.11, 0.25, 0.19), 0.9))
+
+	_planter(Vector3(191.6, 0.0, 109.5))
+
+	for zt in [124.2, 127.6]:
+		for k in range(8):
+			var fx := 228.0 + k * 15.6
+			_flat_strip(Vector3(fx, 0.11, zt), Vector3(8.0, 0.22, 2.4), Mats.flat(Color(0.16, 0.32, 0.14), 0.95))
+			var fc: Color = [Color(0.72, 0.16, 0.14), Color(0.82, 0.46, 0.12), Color(0.84, 0.72, 0.16)][(k + int(zt)) % 3]
+			_flat_strip(Vector3(fx, 0.30, zt), Vector3(6.8, 0.20, 1.6), Mats.flat(fc, 0.9))
+
+	# 主校门（正对教学楼，进门左手篮球场、右手操场）：红砖门柱 + 钢架 + 校名
+	var brick := Mats.pbr("Concrete034", 0.9, Color(0.46, 0.16, 0.12), 1.6)
+	var steel := Mats.metal(0.6, Color(0.16, 0.17, 0.18))
+	for gx in [230.0, 253.2]:
+		_flat_strip(Vector3(gx, 3.4, 120.3), Vector3(3.2, 6.8, 2.6), brick)
+	var lintel := MeshInstance3D.new()
+	var lb := BoxMesh.new()
+	lb.size = Vector3(24.0, 0.9, 2.8)
+	lintel.mesh = lb
+	lintel.material_override = steel
+	lintel.position = Vector3(241.6, 7.1, 120.3)
+	add_child(lintel)
+	_flat_strip(Vector3(241.6, 8.45, 120.3), Vector3(23.0, 0.12, 0.12), steel)
+	_flat_strip(Vector3(241.6, 7.75, 120.3), Vector3(23.0, 0.12, 0.12), steel)
+	for fx in [231.0, 241.6, 252.2]:
+		_flat_strip(Vector3(fx, 8.1, 120.3), Vector3(0.14, 1.4, 0.14), steel)
+		_flat_strip(Vector3(fx, 9.0, 120.3), Vector3(0.08, 2.2, 0.08), steel)
+		var flag := MeshInstance3D.new()
+		var fm := QuadMesh.new()
+		fm.size = Vector2(1.5, 0.95)
+		flag.mesh = fm
+		flag.material_override = Mats.flat(Color(0.78, 0.12, 0.10), 0.85)
+		flag.position = Vector3(fx + 0.78, 9.55, 120.3)
+		add_child(flag)
+	_place_label("哈尔滨市松南学校", Vector3(241.6, 8.62, 121.4), 0.0, 170, 0.0135, Color(0.90, 0.92, 0.94))
+
+	# 西侧侧门：红砖矮柱 + 钢架
+	for gx in [173.0, 187.0]:
+		_flat_strip(Vector3(gx, 2.6, 120.3), Vector3(2.6, 5.2, 2.2), brick)
+	var wl := MeshInstance3D.new()
+	var wb := BoxMesh.new()
+	wb.size = Vector3(16.0, 0.7, 2.4)
+	wl.mesh = wb
+	wl.material_override = steel
+	wl.position = Vector3(180.0, 4.6, 120.3)
+	add_child(wl)
+
+	# 门内三支铅笔雕塑
+	_pencil(234.5, 113.0, 5.2, Color(0.80, 0.14, 0.12))
+	_pencil(237.8, 111.8, 4.4, Color(0.16, 0.34, 0.72))
+	_pencil(241.0, 113.0, 6.0, Color(0.80, 0.14, 0.12))
+
+	# 黑色松南柱 + 白球顶（门内西侧）
+	var col_x := 172.0
+	var col_z := 113.5
+	var pillar := MeshInstance3D.new()
+	var pcl := CylinderMesh.new()
+	pcl.top_radius = 0.38
+	pcl.bottom_radius = 0.40
+	pcl.height = 5.4
+	pillar.mesh = pcl
+	pillar.material_override = Mats.metal(0.5, Color(0.07, 0.07, 0.08))
+	pillar.position = Vector3(col_x, 2.7, col_z)
+	add_child(pillar)
+	var orb := MeshInstance3D.new()
+	var om := SphereMesh.new()
+	om.radius = 0.55
+	om.height = 1.1
+	orb.mesh = om
+	orb.material_override = Mats.flat(Color(0.90, 0.90, 0.88), 0.6)
+	orb.position = Vector3(col_x, 5.95, col_z)
+	add_child(orb)
+	_place_label("松南", Vector3(col_x, 3.4, col_z + 0.42), 0.0, 120, 0.012, Color(0.92, 0.72, 0.26))
+
+	# 门内停车场
+	_parking(211.0, 108.0, 24.0, 16.0, 6, true)
+
+	# 校门前黄色斑马线（主门 + 侧门）
+	var yellow := Mats.flat(Color(0.86, 0.72, 0.18), 0.85)
+	for k in range(6):
+		_flat_strip(Vector3(235.0 + k * 2.2, 0.03, 130.0), Vector3(1.2, 0.012, 11.0), yellow)
+	for k in range(5):
+		_flat_strip(Vector3(175.5 + k * 2.2, 0.03, 130.0), Vector3(1.2, 0.012, 11.0), yellow)
+
+	var badge_path := "res://assets/textures/songnan_badge.webp"
+	if ResourceLoader.exists(badge_path):
+		var badge := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.9, 1.9)
+		badge.mesh = qm
+		var bmat := StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.albedo_texture = load(badge_path)
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		badge.material_override = bmat
+		badge.position = Vector3(253.2, 4.6, 121.65)
+		add_child(badge)
+
+	_fence(Vector3(128.0, 0.0, -120.5), 0.0, 63, dark, 4.0)
+	_fence(Vector3(128.0, 0.0, 120.3), 0.0, 10, dark, 4.0)
+	_fence(Vector3(190.0, 0.0, 120.3), 0.0, 10, dark, 4.0)
+	_fence(Vector3(254.0, 0.0, 120.3), 0.0, 31, dark, 4.0)
+	_fence(Vector3(379.6, 0.0, -120.5), 90.0, 60, dark, 4.0)
+	_fence(Vector3(128.0, 0.0, -120.5), 90.0, 60, dark, 4.0)
+
+	for tz in range(-110, 114, 24):
+		_tree(Vector3(126.2, 0.0, float(tz)))
+	for tz in range(-55, 92, 22):
+		_tree(Vector3(271.6, 0.0, float(tz)))
+	# 灌木丛：沿南围栏内侧、广场两侧，可遮挡视线
+	for bx in range(132, 372, 16):
+		if bx in range(168, 192) or bx in range(228, 256):
+			continue
+		_bush(Vector3(bx, 0.0, 115.0), randf_range(0.9, 1.2))
+	for bx in range(134, 178, 14):
+		_bush(Vector3(bx, 0.0, 30.0), randf_range(0.8, 1.1))
+	for bx in range(278, 372, 16):
+		_bush(Vector3(bx, 0.0, 40.0), randf_range(0.8, 1.1))
+
+	_lamp(Vector3(182.0, 0.0, 124.6), 90.0, Mats.metal(4.0, Color(0.24, 0.25, 0.26)))
+	_lamp(Vector3(201.0, 0.0, 124.6), 270.0, Mats.metal(4.0, Color(0.24, 0.25, 0.26)))
+
+
+func _bands(x: float, z: float, w: float, d: float, h: float, mat: Material) -> void:
+	var n := int(h / 3.4)
+	for k in range(1, n):
+		_flat_strip(Vector3(x, float(k) * 3.4, z), Vector3(w + 0.18, 0.30, d + 0.18), mat)
+
+
+func _flat_strip(pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	add_child(mi)
+	return mi
+
+
+func _tree(pos: Vector3) -> void:
+	var s := 0.85 + fmod(absf(sin(pos.x * 1.7 + pos.z * 0.9)), 0.45)
+	var trunk := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.10 * s
+	cm.bottom_radius = 0.16 * s
+	cm.height = 2.6 * s
+	trunk.mesh = cm
+	trunk.material_override = Mats.flat(Color(0.24, 0.18, 0.12), 0.95)
+	trunk.position = pos + Vector3(0, 1.3 * s, 0)
+	add_child(trunk)
+	var greens := [Color(0.17, 0.34, 0.15), Color(0.22, 0.40, 0.16), Color(0.13, 0.28, 0.14)]
+	for i in range(5):
+		var crown := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = (0.85 + randf() * 0.55) * s
+		sm.height = sm.radius * 1.7
+		crown.mesh = sm
+		crown.material_override = Mats.flat(greens[i % 3], 0.95)
+		var off := Vector3(randf_range(-0.7, 0.7), randf_range(-0.2, 0.5), randf_range(-0.7, 0.7)) * s
+		crown.position = pos + off + Vector3(0, 3.4 * s, 0)
+		crown.scale = Vector3(1.0, 0.82, 1.0)
+		add_child(crown)
+
+
+func _bush(pos: Vector3, scale := 1.0) -> void:
+	var greens := [Color(0.16, 0.32, 0.15), Color(0.22, 0.40, 0.17), Color(0.12, 0.26, 0.13)]
+	for i in range(4):
+		var bm := SphereMesh.new()
+		bm.radius = (0.45 + randf() * 0.25) * scale
+		bm.height = bm.radius * 1.7
+		var mi := MeshInstance3D.new()
+		mi.mesh = bm
+		mi.material_override = Mats.flat(greens[i % 3], 0.95)
+		var off := Vector3(randf_range(-0.4, 0.4), randf_range(0.1, 0.3), randf_range(-0.4, 0.4)) * scale
+		mi.position = pos + off + Vector3(0, 0.35 * scale, 0)
+		mi.scale = Vector3(1.0, 0.75, 1.0)
+		add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(1.5 * scale, 1.0, 1.5 * scale)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = pos + Vector3(0, 0.5 * scale, 0)
+	add_child(body)
+	obstacles.append(Rect2(Vector2(pos.x - 0.75 * scale, pos.z - 0.75 * scale), Vector2(1.5 * scale, 1.5 * scale)))
+
+
+func _pencil(x: float, z: float, h: float, body: Color) -> void:
+	var r := 0.36
+	var pb := MeshInstance3D.new()
+	var pc := CylinderMesh.new()
+	pc.top_radius = r
+	pc.bottom_radius = r
+	pc.height = h
+	pb.mesh = pc
+	pb.material_override = Mats.flat(body, 0.85)
+	pb.position = Vector3(x, h * 0.5, z)
+	add_child(pb)
+	var side := MeshInstance3D.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(r * 0.2, h * 0.95, r * 1.2)
+	side.mesh = sb
+	side.material_override = Mats.flat(Color(0.16, 0.34, 0.72), 0.85)
+	side.position = Vector3(x - r * 0.02, h * 0.5, z)
+	add_child(side)
+	var tip := MeshInstance3D.new()
+	var tc := CylinderMesh.new()
+	tc.top_radius = 0.0
+	tc.bottom_radius = r
+	tc.height = 1.2
+	tip.mesh = tc
+	tip.material_override = Mats.flat(Color(0.90, 0.86, 0.78), 0.8)
+	tip.position = Vector3(x, h + 0.6, z)
+	add_child(tip)
+	var core := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.0
+	cc.bottom_radius = 0.13
+	cc.height = 0.4
+	core.mesh = cc
+	core.material_override = Mats.flat(Color(0.12, 0.12, 0.14), 0.7)
+	core.position = Vector3(x, h + 1.4, z)
+	add_child(core)
+
+
+func _parking(cx: float, cz: float, w: float, d: float, bays: int, along_x: bool) -> void:
+	var asphalt := Mats.pbr("Asphalt033", 0.08, Color(0.30, 0.31, 0.32))
+	var line := Mats.flat(Color(0.86, 0.86, 0.82), 0.9)
+	_flat_strip(Vector3(cx, 0.016, cz), Vector3(w, 0.02, d), asphalt)
+	for i in range(bays + 1):
+		if along_x:
+			var px := cx - w * 0.5 + w * float(i) / bays
+			_flat_strip(Vector3(px, 0.03, cz), Vector3(0.16, 0.012, d * 0.86), line)
+		else:
+			var pz := cz - d * 0.5 + d * float(i) / bays
+			_flat_strip(Vector3(cx, 0.03, pz), Vector3(w * 0.86, 0.012, 0.16), line)
+	var cols := [Color(0.72, 0.70, 0.66), Color(0.30, 0.34, 0.40), Color(0.55, 0.18, 0.16), Color(0.20, 0.20, 0.22)]
+	for i in range(bays):
+		var car := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(1.75, 1.35, 3.9)
+		car.mesh = cb
+		car.material_override = Mats.flat(cols[i % 4], 0.7)
+		if along_x:
+			var px := cx - w * 0.5 + w * (i + 0.5) / bays
+			car.position = Vector3(px, 0.68, cz)
+		else:
+			var pz := cz - d * 0.5 + d * (i + 0.5) / bays
+			car.position = Vector3(cx, 0.68, pz)
+			car.rotation.y = deg_to_rad(90)
+		add_child(car)
+
+
+func _planter(pos: Vector3) -> void:
+	var soil := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 3.4
+	sm.bottom_radius = 3.4
+	sm.height = 0.35
+	soil.mesh = sm
+	soil.material_override = Mats.flat(Color(0.24, 0.38, 0.18), 0.95)
+	soil.position = pos + Vector3(0, 0.18, 0)
+	add_child(soil)
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 3.3
+	tm.outer_radius = 3.75
+	tm.rings = 40
+	tm.ring_segments = 8
+	rim.mesh = tm
+	rim.material_override = Mats.pbr("Concrete016", 0.9, Color(0.62, 0.59, 0.54), 1.5)
+	rim.position = pos + Vector3(0, 0.30, 0)
+	rim.scale = Vector3(1.0, 0.25, 1.0)
+	add_child(rim)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var cy := CylinderShape3D.new()
+	cy.radius = 3.7
+	cy.height = 0.7
+	cs.shape = cy
+	body.add_child(cs)
+	body.position = pos + Vector3(0, 0.35, 0)
+	add_child(body)
+	obstacles.append(Rect2(Vector2(pos.x - 3.7, pos.z - 3.7), Vector2(7.4, 7.4)))
+
+
+func _place_label(text: String, pos: Vector3, yaw: float, size: int, px: float, col: Color) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = size
+	l.pixel_size = px
+	l.modulate = col
+	l.outline_size = 12
+	l.outline_modulate = Color(0.05, 0.05, 0.06)
+	l.position = pos
+	l.rotation.y = yaw
+	add_child(l)
+
+
+func _build_skyline() -> void:
+	var m := Mats.flat(Color(0.19, 0.21, 0.25), 1.0)
+	var cool := StandardMaterial3D.new()
+	cool.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cool.albedo_color = Color(0.34, 0.72, 0.92)
+	cool.emission_enabled = true
+	cool.emission = Color(0.30, 0.70, 0.95)
+	cool.emission_energy_multiplier = 1.4
+	var warm := StandardMaterial3D.new()
+	warm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	warm.albedo_color = Color(0.95, 0.72, 0.42)
+	warm.emission_enabled = true
+	warm.emission = Color(1.0, 0.66, 0.32)
+	warm.emission_energy_multiplier = 1.2
+
+	for i in range(76):
+		var a := (float(i) / 76.0) * TAU + randf_range(-0.05, 0.05)
+		var r := randf_range(MAP * 0.46, MAP * 0.60)
+		var hh := randf_range(26.0, 62.0)
+		var ww := randf_range(26.0, 46.0)
+		var dd := randf_range(26.0, 46.0)
+		var sx := cos(a) * r
+		var sz := sin(a) * r
+		if sx > 95.0 and sx < 475.0 and sz > -170.0 and sz < 170.0:
+			continue
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(ww, hh, dd)
+		mi.mesh = bm
+		mi.material_override = m
+		mi.position = Vector3(sx, hh * 0.5 - 0.5, sz)
+		add_child(mi)
+
+		if i % 2 == 0:
+			var strip := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(ww + 0.35, 0.45, dd + 0.35)
+			strip.mesh = sb
+			strip.material_override = cool if i % 4 == 0 else warm
+			strip.position = mi.position + Vector3(0, hh * 0.5 * randf_range(0.2, 0.6), 0)
+			add_child(strip)
+
+
+func _add_prop(asset: String, pos: Vector3, yaw: float, s := 1.0) -> void:
+	var path := "res://assets/props/%s/%s.gltf" % [asset, asset]
+	if not ResourceLoader.exists(path):
+		return
+	var scene := load(path) as PackedScene
+	if scene == null:
+		return
+
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation_degrees.y = yaw
+	holder.scale = Vector3(s, s, s)
+	add_child(holder)
+	holder.add_child(scene.instantiate())
+
+	var box := AABB()
+	var has := false
+	for n in holder.find_children("*", "MeshInstance3D", true, false):
+		var m := n as MeshInstance3D
+		var a := m.global_transform * m.get_aabb()
+		box = a if not has else box.merge(a)
+		has = true
+	if not has:
+		return
+
+	var dy := -box.position.y
+	holder.position.y += dy
+	box.position.y = 0.0
+
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(box.size.x, maxf(box.size.y, 0.6), box.size.z)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = Vector3(box.get_center().x, maxf(box.size.y, 0.6) * 0.5, box.get_center().z)
+	add_child(body)
+
+	var foot := maxf(box.size.x, box.size.z) * 0.5
+	obstacles.append(Rect2(Vector2(box.get_center().x - foot, box.get_center().z - foot), Vector2(foot * 2.0, foot * 2.0)))
+
+
+func _build_capture_zone() -> void:
+	zone_root = Node3D.new()
+	add_child(zone_root)
+	beam_mat = StandardMaterial3D.new()
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.albedo_color = Color(0.45, 0.82, 0.96, 0.10)
+	beam_mat.emission_enabled = true
+	beam_mat.emission = Color(0.35, 0.78, 0.95)
+	beam_mat.emission_energy_multiplier = 0.8
+
+	var beam := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.45
+	cyl.bottom_radius = 0.45
+	cyl.height = 26.0
+	beam.mesh = cyl
+	beam.material_override = beam_mat
+	beam.position = Vector3(0, 13, 0)
+	zone_root.add_child(beam)
+
+	ring_mat = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color = Color(0.40, 0.84, 1.0)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.32, 0.80, 1.0)
+	ring_mat.emission_energy_multiplier = 0.9
+
+	var ring := MeshInstance3D.new()
+	var tmesh := TorusMesh.new()
+	tmesh.inner_radius = 7.70
+	tmesh.outer_radius = 7.81
+	tmesh.rings = 64
+	tmesh.ring_segments = 8
+	ring.mesh = tmesh
+	ring.material_override = ring_mat
+	ring.position = Vector3(0, 0.08, 0)
+	zone_root.add_child(ring)
+
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.09
+	cm.bottom_radius = 0.11
+	cm.height = 4.2
+	pole.mesh = cm
+	pole.material_override = Mats.metal(2.0, Color(0.8, 0.82, 0.85))
+	pole.position = Vector3(0, 2.1, 0)
+	zone_root.add_child(pole)
+
+
+func _apply_sector(idx: int) -> void:
+	if idx < 0 or idx >= sectors.size():
+		return
+	sector_i = idx
+	cap_pos = sectors[idx][0]
+	cap_r = float(sectors[idx][1])
+	if zone_root != null:
+		zone_root.position = Vector3(cap_pos.x, 0.0, cap_pos.z)
+		zone_root.scale = Vector3(cap_r / 8.0, 1.0, cap_r / 8.0)
+	cap_prog = 0.0
+	cap_team = -1
+	if ring_mat != null:
+		_paint_zone()
+	var dir := Vector2(ally_spawn.x - cap_pos.x, ally_spawn.z - cap_pos.z)
+	if dir.length() < 1.0:
+		dir = Vector2(0, 1)
+	dir = dir.normalized()
+	var rally := Vector3(cap_pos.x + dir.x * 36.0, 0.2, cap_pos.z + dir.y * 36.0)
+	rally.x = clampf(rally.x, -385.0, 385.0)
+	rally.z = clampf(rally.z, -385.0, 385.0)
+	if player != null:
+		player.spawn_point = rally
+	front_point = rally
+	front_yaw = _yaw_to(rally, cap_pos)
+	deploy_idx = 0
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if is_instance_valid(s):
+			s.objective = cap_pos
+
+
+
+func _spawn_player() -> void:
+	player = Player.new()
+	player.team = 0
+	add_child(player)
+	player.global_position = ally_spawn
+	player.spawn_point = ally_spawn
+	player.yaw = ally_yaw
+	player.spawn_yaw = ally_yaw
+	player.add_to_group("player")
+
+
+
+func _yaw_to(from: Vector3, to: Vector3) -> float:
+	return atan2(-(to.x - from.x), -(to.z - from.z))
+
+
+func _enemy_base() -> Vector3:
+	var d := Vector2(enemy_spawn.x - cap_pos.x, enemy_spawn.z - cap_pos.z)
+	if d.length() < 1.0:
+		d = Vector2(0, -1)
+	d = d.normalized()
+	var base := Vector3(cap_pos.x + d.x * 62.0, 0.05, cap_pos.z + d.y * 62.0)
+	var away := Vector2(base.x - ally_spawn.x, base.z - ally_spawn.z)
+	if away.length() < 80.0:
+		var dd := Vector2(enemy_spawn.x - ally_spawn.x, enemy_spawn.z - ally_spawn.z)
+		if dd.length() < 1.0:
+			dd = Vector2(0, -1)
+		dd = dd.normalized()
+		base = Vector3(ally_spawn.x + dd.x * 80.0, 0.05, ally_spawn.z + dd.y * 80.0)
+	base.x = clampf(base.x, -385.0, 385.0)
+	base.z = clampf(base.z, -385.0, 385.0)
+	return base
+
+
+func _ally_base() -> Vector3:
+	var d := Vector2(ally_spawn.x - cap_pos.x, ally_spawn.z - cap_pos.z)
+	if d.length() < 1.0:
+		d = Vector2(0, 1)
+	d = d.normalized()
+	var base := Vector3(cap_pos.x + d.x * 40.0, 0.05, cap_pos.z + d.y * 40.0)
+	base.x = clampf(base.x, -385.0, 385.0)
+	base.z = clampf(base.z, -385.0, 385.0)
+	return base
+
+
+func deploy_list() -> Array:
+	var arr: Array = [[front_point, front_yaw, "前线集结点"]]
+	for k in range(captured.size() - 1, -1, -1):
+		var c: Vector3 = captured[k][0]
+		var nm := String(captured[k][1])
+		var d := Vector2(ally_spawn.x - c.x, ally_spawn.z - c.z)
+		if d.length() < 1.0:
+			d = Vector2(0, 1)
+		d = d.normalized()
+		var pos := Vector3(c.x + d.x * 9.0, 0.2, c.z + d.y * 9.0)
+		arr.append([pos, _yaw_to(pos, c), nm])
+	return arr
+
+
+func deploy_name() -> String:
+	var arr := deploy_list()
+	deploy_idx = clampi(deploy_idx, 0, arr.size() - 1)
+	return String(arr[deploy_idx][2])
+
+
+func _deploy_cycle() -> void:
+	var arr := deploy_list()
+	deploy_idx = (deploy_idx + 1) % arr.size()
+	feed.append("部署点切换：" + String(arr[deploy_idx][2]))
+	while feed.size() > 6:
+		feed.pop_front()
+
+
+func _apply_deploy() -> void:
+	var arr := deploy_list()
+	deploy_idx = clampi(deploy_idx, 0, arr.size() - 1)
+	player.spawn_point = arr[deploy_idx][0]
+	player.spawn_yaw = float(arr[deploy_idx][1])
+
+
+func _spawn_soldier(p_team: int, pos: Vector3) -> void:
+	var s := Soldier.new()
+	s.setup(p_team, nav, CAP_POS)
+	add_child(s)
+	s.global_position = pos
+
+
+func _spawn_wave(count: int) -> void:
+	var base := _enemy_base()
+	for i in range(count):
+		var a := randf() * TAU
+		var r := randf_range(0.0, 12.0)
+		_spawn_soldier(1, base + Vector3(cos(a) * r, 0.0, sin(a) * r))
+
+
+
+func spawn_tracer(from: Vector3, to: Vector3) -> void:
+	var dist := from.distance_to(to)
+	if dist < 1.0:
+		return
+	if tracer_mat == null:
+		tracer_mat = StandardMaterial3D.new()
+		tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tracer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tracer_mat.albedo_color = Color(1.0, 0.85, 0.55, 0.75)
+		tracer_mat.emission_enabled = true
+		tracer_mat.emission = Color(1.0, 0.75, 0.4)
+		tracer_mat.emission_energy_multiplier = 2.2
+		tracer_mat.no_depth_test = false
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.022, 0.022, dist)
+	mi.mesh = bm
+	mi.material_override = tracer_mat
+	add_child(mi)
+	mi.global_position = (from + to) * 0.5
+	var dir := (to - from).normalized()
+	var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT
+	mi.look_at(mi.global_position + dir, up)
+	var tw := mi.create_tween()
+	tw.tween_interval(0.05)
+	tw.tween_callback(mi.queue_free)
+
+
+func _setup_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud = load("res://scripts/hud.gd").new()
+	layer.add_child(hud)
+	hud.player = player
+	hud.world = self
+
+
+func feed_msg(msg: String) -> void:
+	feed.append(msg)
+	if feed.size() > 6:
+		feed.pop_front()
+
+
+func add_score(v: int) -> void:
+	p_score += v
+
+
+func _spawn_pickup(kind: String, pos: Vector3, drop_from := 0.0) -> void:
+	var p := Pickup.new()
+	p.kind = kind
+	p.world_ref = self
+	p.drop_from = drop_from
+	add_child(p)
+	p.global_position = pos
+	pickups.append(p)
+
+
+func on_soldier_died(s) -> void:
+	if s.team == 1:
+		kills += 1
+		if s.last_hitter != null and s.last_hitter == player:
+			add_score(100)
+		feed.append("敌方单位阵亡")
+	else:
+		losses += 1
+		tickets_us = maxf(0.0, tickets_us - 1.0)
+		feed.append("我方单位阵亡  兵力 -1")
+	if feed.size() > 6:
+		feed.pop_front()
+
+
+
+func _count_in_zone(p_team: int) -> int:
+	var n := 0
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if not is_instance_valid(s) or s.dead or s.team != p_team:
+			continue
+		var d := Vector2(s.global_position.x - cap_pos.x, s.global_position.z - cap_pos.z).length()
+		if d < cap_r:
+			n += 1
+	if p_team == 0 and player and not player.dead and player.in_vehicle == null:
+		var pd := Vector2(player.global_position.x - cap_pos.x, player.global_position.z - cap_pos.z).length()
+		if pd < cap_r:
+			n += 2
+	return n
+
+
+
+func _process(delta: float) -> void:
+	if game_over or GS.edit_mode:
+		return
+	if GS.battle_min > 0.0 and time_left > 0.0:
+		time_left = maxf(0.0, time_left - delta)
+		if time_left <= 0.0:
+			game_over = true
+			won = false
+			return
+	if player != null:
+		if player.dead:
+			_apply_deploy()
+		if player.dead and not prev_player_dead:
+			tickets_us = maxf(0.0, tickets_us - 1.0)
+			if tickets_us <= 0.0:
+				game_over = true
+				won = false
+				return
+		prev_player_dead = player.dead
+
+	var ours := _count_in_zone(0)
+	var theirs := _count_in_zone(1)
+
+	if ours > theirs:
+		cap_prog = minf(1.0, cap_prog + delta * 0.11 * (1.0 + 0.35 * float(mini(ours - theirs - 1, 3))))
+	elif theirs > ours:
+		cap_prog = maxf(-1.0, cap_prog - delta * 0.09 * (1.0 + 0.25 * float(mini(theirs - ours - 1, 3))))
+
+	if cap_prog >= 1.0 and cap_team != 1:
+		cap_team = 1
+		_paint_zone()
+		feed.append("攻占成功：%s" % String(sectors[sector_i][2]))
+		captured.append([cap_pos, String(sectors[sector_i][2])])
+		sector_i += 1
+		if sector_i >= sectors.size():
+			game_over = true
+			won = true
+			return
+		_apply_sector(sector_i)
+		add_score(300)
+		_spawn_pickup("ammo", cap_pos + Vector3(9, 0, 0))
+		_spawn_pickup("med", cap_pos + Vector3(-9, 0, 0))
+		feed.append("下一目标：%s" % String(sectors[sector_i][2]))
+		while feed.size() > 6:
+			feed.pop_front()
+		score_us = tickets_us
+		score_them = float(sectors.size() - sector_i)
+		return
+	elif cap_prog <= -1.0 and cap_team != -1:
+		cap_team = -1
+		_paint_zone()
+
+	score_us = tickets_us
+	score_them = float(sectors.size() - sector_i)
+
+	wave_t -= delta
+	if wave_t <= 0.0:
+		wave_t = 4.2
+		var enemies := 0
+		var allies := 0
+		for s in get_tree().get_nodes_in_group("soldiers"):
+			if not is_instance_valid(s) or s.dead:
+				continue
+			if s.team == 1:
+				enemies += 1
+			else:
+				allies += 1
+		if enemies < ENEMY_MAX:
+			_spawn_wave(mini(1, ENEMY_MAX - enemies))
+		if allies < ALLY_MAX and tickets_us > 0.0:
+			var n := mini(2, ALLY_MAX - allies)
+			var base := _ally_base()
+			for i in range(n):
+				_spawn_soldier(0, base + Vector3(randf_range(-4, 4), 0.0, randf_range(-2, 2)))
+
+	airdrop_t -= delta
+	if airdrop_t <= 0.0:
+		airdrop_t = 90.0
+		var ap := cap_pos + Vector3(randf_range(-20, 20), 0.0, randf_range(-20, 20))
+		_spawn_pickup("airdrop", ap, 50.0)
+		feed_msg("空投补给已投放，注意伞降位置")
+
+
+
+func _spawn_vehicles() -> void:
+	for vp in map_def.get("vehicles", []):
+		var v := Vehicle.new()
+		v.world = self
+		add_child(v)
+		v.global_position = vp
+		vehicles.append(v)
+
+
+func _setup_editor() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 15
+	add_child(layer)
+	editor = load("res://scripts/editor.gd").new()
+	layer.add_child(editor)
+	editor.world = self
+
+
+func custom_count() -> int:
+	return edit_blocks.size()
+
+
+func editor_place(it: Dictionary, pos: Vector3) -> void:
+	var b: Array = [pos.x, pos.z, float(it["w"]), float(it["d"]), float(it["h"]), it["col"]]
+	if String(it["tag"]) != "":
+		b.append(String(it["tag"]))
+	edit_blocks.append(b)
+	var before := get_child_count()
+	_add_block(b, 500 + edit_blocks.size())
+	edit_nodes.append(get_children().slice(before))
+
+
+func editor_undo() -> bool:
+	if edit_blocks.is_empty():
+		return false
+	edit_blocks.pop_back()
+	var nodes: Array = edit_nodes.pop_back()
+	for n in nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	return true
+
+
+func editor_remove_near(pos: Vector3) -> bool:
+	var best := -1
+	var bd := 12.0
+	for i in range(edit_blocks.size()):
+		var b: Array = edit_blocks[i]
+		var dd := Vector2(float(b[0]) - pos.x, float(b[1]) - pos.z).length() - minf(float(b[2]), float(b[3])) * 0.5
+		if dd < bd:
+			bd = dd
+			best = i
+	if best < 0:
+		return false
+	edit_blocks.remove_at(best)
+	var nodes: Array = edit_nodes[best]
+	edit_nodes.remove_at(best)
+	for n in nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	return true
+
+
+func editor_save() -> String:
+	var base := GS.edit_slot
+	if base == "" and GS.custom_map != "" and GS.edit_slot == "" and false:
+		base = GS.custom_map
+	if base == "":
+		var k := 1
+		while FileAccess.file_exists(GS.maps_dir() + "/我的地图%d.json" % k):
+			k += 1
+		base = "我的地图%d" % k
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(GS.maps_dir()))
+	var blocks_out: Array = []
+	for b in edit_blocks:
+		var c: Color = b[5]
+		blocks_out.append([float(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]), [c.r, c.g, c.b], String(b[6]) if b.size() > 6 else ""])
+	var js := {
+		"name": base,
+		"ally": [ally_spawn.x, ally_spawn.z],
+		"enemy": [enemy_spawn.x, enemy_spawn.z],
+		"sectors": [[0.0, 0.0, 12.0, "核心据点"]],
+		"blocks": blocks_out,
+		"props": [],
+	}
+	var f := FileAccess.open(GS.maps_dir() + "/" + base + ".json", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(js))
+	GS.edit_slot = base
+	GS.save_cfg()
+	return base
+
+
+func _parse_block(b) -> Array:
+	var c = b[5]
+	var col := Color(float(c[0]), float(c[1]), float(c[2]))
+	var out: Array = [float(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]), col]
+	if b.size() > 6 and String(b[6]) != "":
+		out.append(String(b[6]))
+	return out
+
+
+func _load_custom_def(nm: String) -> Dictionary:
+	var path := GS.maps_dir() + "/" + nm + ".json"
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var js = JSON.parse_string(f.get_as_text())
+	if not (js is Dictionary):
+		return {}
+	var d := Maps.blank()
+	d["name"] = String(js.get("name", nm))
+	var al = js.get("ally", [0, 60])
+	var en = js.get("enemy", [0, -60])
+	d["ally"] = Vector3(float(al[0]), 0.2, float(al[1]))
+	d["enemy"] = Vector3(float(en[0]), 0.05, float(en[1]))
+	var secs: Array = []
+	for sd in js.get("sectors", []):
+		secs.append([Vector3(float(sd[0]), 0.0, float(sd[1])), float(sd[2]), String(sd[3])])
+	if secs.is_empty():
+		secs.append([Vector3(0, 0, 0), 10.0, "核心据点"])
+	d["sectors"] = secs
+	var blocks: Array = []
+	for b in js.get("blocks", []):
+		blocks.append(_parse_block(b))
+	d["blocks"] = blocks
+	d["props"] = js.get("props", [])
+	return d
+
+
+func _sector_near(x: float, z: float, r: float) -> bool:
+	for sd in sectors:
+		if Vector2(x - sd[0].x, z - sd[0].z).length() < r:
+			return true
+	return false
+
+
+func _build_oldtown() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261
+	var idx := 100
+	var cols := [Color(0.42, 0.38, 0.34), Color(0.46, 0.41, 0.36), Color(0.38, 0.36, 0.34), Color(0.48, 0.42, 0.35), Color(0.36, 0.34, 0.32)]
+	for gx in range(-5, 6):
+		for gz in range(-5, 6):
+			var x: float = gx * 62.0
+			var z: float = gz * 62.0
+			if absf(x) < 16.0 or absf(z) > 420.0 or absf(x) > 420.0:
+				continue
+			if _sector_near(x, z, 26.0):
+				continue
+			if Vector2(x - ally_spawn.x, z - ally_spawn.z).length() < 30.0 or Vector2(x - enemy_spawn.x, z - enemy_spawn.z).length() < 30.0:
+				continue
+			if rng.randf() < 0.16:
+				continue
+			var w: float = rng.randf_range(30.0, 44.0)
+			var d: float = rng.randf_range(30.0, 44.0)
+			var h: float = rng.randf_range(12.0, 30.0)
+			var b: Array = [x, z, w, d, h, cols[rng.randi() % cols.size()]]
+			if rng.randf() < 0.12:
+				b[4] = rng.randf_range(44.0, 70.0)
+				b.append("tower")
+			_add_block(b, idx)
+			idx += 1
+	var sand_col := Color(0.50, 0.44, 0.32)
+	for k in range(8):
+		var zz: float = -280.0 + k * 78.0
+		if _sector_near(0.0, zz, 14.0):
+			continue
+		var sx: float = 8.0 if k % 2 == 0 else -8.0
+		_add_block([sx, zz, 7.0, 1.6, 1.5, sand_col], idx)
+		idx += 1
+		_add_prop("concrete_road_barrier", Vector3(-sx * 0.4, 0.0, zz + 26.0), 90.0 if k % 2 == 0 else 0.0)
+
+
+func _build_harbor() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77123
+	var idx := 200
+	var wh := [
+		[-110.0, 200.0, 70.0, 34.0, 17.0], [110.0, 200.0, 70.0, 34.0, 17.0],
+		[-120.0, 40.0, 78.0, 36.0, 19.0], [120.0, 40.0, 78.0, 36.0, 19.0],
+		[-120.0, -120.0, 80.0, 36.0, 18.0], [120.0, -120.0, 80.0, 36.0, 18.0],
+		[-110.0, -250.0, 60.0, 28.0, 15.0], [110.0, -250.0, 60.0, 28.0, 15.0],
+	]
+	for w in wh:
+		_add_block([w[0], w[1], w[2], w[3], w[4], Color(0.44, 0.47, 0.50)], idx)
+		idx += 1
+	var cols := [Color(0.62, 0.20, 0.16), Color(0.16, 0.34, 0.58), Color(0.18, 0.46, 0.30), Color(0.72, 0.48, 0.14)]
+	for side in [-1.0, 1.0]:
+		for row in range(9):
+			var zz: float = -290.0 + row * 70.0
+			for c in range(2):
+				var x: float = side * (22.0 + c * 6.0 + rng.randf_range(-0.6, 0.6))
+				if _sector_near(x, zz, 18.0):
+					continue
+				if Vector2(x - ally_spawn.x, zz - ally_spawn.z).length() < 16.0 or Vector2(x - enemy_spawn.x, zz - enemy_spawn.z).length() < 16.0:
+					continue
+				var col: Color = cols[rng.randi() % 4]
+				var stack: int = 1 + (rng.randi() % 2)
+				_add_block([x, zz, 12.0, 2.8, 2.8 * float(stack), col], idx)
+				idx += 1
+	var sand_col := Color(0.50, 0.44, 0.32)
+	for k in range(6):
+		var zz2: float = -240.0 + k * 96.0
+		if _sector_near(0.0, zz2, 16.0):
+			continue
+		_add_block([-6.0 if k % 2 == 0 else 6.0, zz2, 8.0, 1.6, 1.5, sand_col], idx)
+		idx += 1
+
+
+func _paint_zone() -> void:
+	var c := Color(0.82, 0.85, 0.88)
+	if cap_team == 1:
+		c = Color(0.35, 0.85, 0.55)
+	elif cap_team == -1:
+		c = Color(0.88, 0.32, 0.30)
+	ring_mat.albedo_color = c
+	ring_mat.emission = c
+	beam_mat.emission = c
+	beam_mat.albedo_color = Color(c.r, c.g, c.b, 0.14)
+
+
+func restart() -> void:
+	get_tree().reload_current_scene()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE and not GS.edit_mode:
+			toggle_pause()
+		elif game_over and event.keycode == KEY_ENTER:
+			restart()
+		elif player != null and player.dead and event.keycode == KEY_T:
+			_deploy_cycle()
+
+
+func toggle_pause() -> void:
+	if game_over or GS.edit_mode:
+		return
+	paused_flag = not paused_flag
+	get_tree().paused = paused_flag
+	if paused_flag:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		pause_layer = CanvasLayer.new()
+		pause_layer.layer = 30
+		add_child(pause_layer)
+		var p: Control = load("res://scripts/pause.gd").new()
+		pause_layer.add_child(p)
+		p.world = self
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if pause_layer != null:
+			pause_layer.queue_free()
+			pause_layer = null
+
+
+func go_hub() -> void:
+	get_tree().paused = false
+	GS.edit_mode = false
+	get_tree().change_scene_to_file("res://scenes/hub.tscn")
