@@ -74,12 +74,18 @@ func _draw() -> void:
 	if player.dead:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.20, 0.02, 0.03, 0.46))
 		_txt(Vector2(c.x, c.y - 26), "信号中断" if zh else "SIGNAL LOST", 44, WH, true, font)
+		var touch_on: bool = GS.touch != null
 		var hint := "%.1f 秒后重新部署" % maxf(player.respawn_t, 0.0) if zh else "REDEPLOY IN %.1f S" % maxf(player.respawn_t, 0.0)
+		if touch_on:
+			hint = "点击屏幕立即部署"
 		_txt(Vector2(c.x, c.y + 22), hint, 18, Color(CY.r, CY.g, CY.b, 0.9), true, font)
 		if zh and player.last_killer != "":
 			_txt(Vector2(c.x, c.y + 50), "被 %s 击杀" % player.last_killer, 15, DIM, true, font)
 		if world != null and world.has_method("deploy_name"):
-			_txt(Vector2(c.x, c.y + 86), "部署点：%s   [T] 切换" % world.deploy_name(), 16, Color(0.85, 0.95, 1.0, 0.9), true, font)
+			if touch_on:
+				_txt(Vector2(c.x, c.y + 86), "部署点：%s" % world.deploy_name(), 16, Color(0.85, 0.95, 1.0, 0.9), true, font)
+			else:
+				_txt(Vector2(c.x, c.y + 86), "部署点：%s   [T] 切换" % world.deploy_name(), 16, Color(0.85, 0.95, 1.0, 0.9), true, font)
 
 	if world and world.game_over:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.02, 0.03, 0.72))
@@ -89,7 +95,7 @@ func _draw() -> void:
 		var col2 := CY if world.won else RED
 		_txt(Vector2(c.x, c.y - 26), big, 62, col2, true, font)
 		_txt(Vector2(c.x, c.y + 30), "剩余兵力 %d  ·  攻占 %d/%d  ·  积分 %d" % [int(ceil(world.tickets_us)), mini(world.sector_i, world.sectors.size()), world.sectors.size(), world.p_score], 26, WH, true, font)
-		_txt(Vector2(c.x, c.y + 74), "按 ENTER 重新部署" if zh else "PRESS ENTER TO REDEPLOY", 17, Color(CY.r, CY.g, CY.b, 0.85), true, font)
+		_txt(Vector2(c.x, c.y + 74), ("点击屏幕重新开始" if GS.touch != null else "按 ENTER 重新部署") if zh else "PRESS ENTER TO REDEPLOY", 17, Color(CY.r, CY.g, CY.b, 0.85), true, font)
 
 
 func _frame(vp: Vector2) -> void:
@@ -259,7 +265,7 @@ func _draw_capture(c: Vector2) -> void:
 		var bw := 300.0
 		var bxp: float = cx - bw * 0.5
 		var byp: float = vp2.y - 102.0
-		_txt(Vector2(cx, byp - 22), "装甲车  %d km/h   F 下车" % int(spd), 17, Color(0.85, 0.95, 1.0, 0.92), true, font)
+		_txt(Vector2(cx, byp - 22), ("装甲车  %d km/h   下车" if GS.touch != null else "装甲车  %d km/h   F 下车") % int(spd), 17, Color(0.85, 0.95, 1.0, 0.92), true, font)
 		var hc := Color(0.30, 0.90, 0.95)
 		if ratio < 0.5:
 			hc = Color(0.98, 0.78, 0.25)
@@ -271,7 +277,7 @@ func _draw_capture(c: Vector2) -> void:
 		for k in range(1, 4):
 			draw_line(Vector2(bxp + bw * k / 4.0, byp), Vector2(bxp + bw * k / 4.0, byp + 8), Color(0, 0, 0, 0.45), 1.0)
 		_txt(Vector2(bxp + bw + 12, byp + 10), "车体 %d%%" % int(ratio * 100.0), 14, hc, false, font)
-		_txt(Vector2(cx, vp2.y - 66), "W/S 油门倒车   A/D 转向   Space 手刹   左键 车载机枪", 13, DIM, true, font)
+		_txt(Vector2(cx, vp2.y - 66), "左摇杆 油门与转向   开火键 车载机枪" if GS.touch != null else "W/S 油门倒车   A/D 转向   Space 手刹   左键 车载机枪", 13, DIM, true, font)
 
 
 func _draw_hurt(c: Vector2) -> void:
