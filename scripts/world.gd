@@ -11,6 +11,12 @@ const CAP_R := 8.0
 const SCORE_MAX := 200.0
 
 var obstacles: Array = []
+var obstacles3: Array = []
+var stairs_spec: Array = []
+var holes_spec: Array = []
+var floor_regions: Array = []
+var nav_floors := 1
+var nav_floor_y: Array = [0.0]
 var nav: NavGrid
 var player: Player
 var hud: Control
@@ -102,9 +108,8 @@ const BLOCKS := [
 	[177.5, -84.9, 94.0, 23.5, 17.0, Color(0.19, 0.20, 0.22), "dark"],
 	[148.3, -36.6, 21.6, 73.0, 17.0, Color(0.70, 0.27, 0.15), "teach"],
 	[190.2, -38.3, 83.9, 24.9, 17.0, Color(0.70, 0.27, 0.15), "teach"],
-	[287.6, -92.5, 95.8, 27.9, 18.0, Color(0.70, 0.27, 0.15), "teach"],
+	# 教学楼群 A、B 两栋是空心可进入的，由 _build_teach_hollow() 生成，不再写进 BLOCKS
 	[330.1, -78.8, 16.2, 29.2, 17.0, Color(0.70, 0.27, 0.15), "teach"],
-	[231.7, -89.4, 18.1, 43.3, 15.0, Color(0.70, 0.27, 0.15), "teach"],
 	[182.1, 20.2, 54.1, 39.0, 13.0, Color(0.16, 0.32, 0.25)],
 	[132.0, -170.0, 22.0, 16.0, 88.0, Color(0.78, 0.72, 0.60), "tower"],
 	[160.0, -172.0, 22.0, 16.0, 94.0, Color(0.82, 0.76, 0.64), "tower"],
@@ -218,7 +223,7 @@ func _ready() -> void:
 	apply_quality(GS.quality)
 	if not GS.edit_mode:
 		_build_sector_cover()
-	nav = NavGrid.new(MAP, 1.6, obstacles)
+	nav = NavGrid.new(MAP, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions)
 	_ensure_sectors_connected()
 	_spawn_player()
 	if GS.start_weapon > 0:
@@ -858,6 +863,13 @@ func _spot_free(x: float, z: float, margin := 1.5) -> bool:
 			return false
 		if Rect2(r.position, r.size).grow(margin).has_point(p):
 			return false
+	for o in obstacles3:
+		if float(o[1]) > 1.6:
+			continue
+		var r3: Rect2 = o[0]
+		var h3: Vector2 = r3.size * 0.5
+		if Rect2(r3.position - h3, r3.size).grow(margin).has_point(p):
+			return false
 	return true
 
 
@@ -963,7 +975,7 @@ func _ensure_sectors_connected() -> void:
 			_cover_obs[sj][0] = int(_cover_obs[sj][0]) - cnt
 			_cover_obs[sj][1] = int(_cover_obs[sj][1]) - cnt
 		_cover_obs[bad] = [lo, lo]
-		nav = NavGrid.new(MAP, 1.6, obstacles)
+		nav = NavGrid.new(MAP, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions)
 	print("sector connectivity: cover rings removed but a sector is still cut off")
 
 
@@ -1336,6 +1348,256 @@ func _build_campus() -> void:
 	_lamp(Vector3(182.0, 0.0, 124.6), 90.0, Mats.metal(4.0, Color(0.24, 0.25, 0.26)))
 	_lamp(Vector3(201.0, 0.0, 124.6), 270.0, Mats.metal(4.0, Color(0.24, 0.25, 0.26)))
 
+	# 教学楼群 A、B 两栋：空心可进入，三层，走廊 + 两侧教室 + 双跑楼梯，可从窗口和楼上交火
+	_build_teach_hollow(232.8, -89.4, 43.3, 16.5, 15.0, false, -1.0, Color(0.70, 0.27, 0.15))
+	_build_teach_hollow(282.6, -92.0, 78.0, 27.9, 18.0, true, 1.0, Color(0.70, 0.27, 0.15))
+
+
+func _grid_center(v: float) -> float:
+	return round((v - 0.8) / 1.6) * 1.6 + 0.8
+
+
+func _th_pos(ctx: Dictionary, w: float, v: float, y: float) -> Vector3:
+	var cx: float = ctx.cx
+	var cz: float = ctx.cz
+	var s: float = ctx.s
+	if ctx.axis_x:
+		return Vector3(cx + s * w, y, cz + v)
+	return Vector3(cx + v, y, cz + s * w)
+
+
+func _th_box(ctx: Dictionary, list: Array, w0: float, w1: float, v0: float, v1: float, y0: float, y1: float, kind: String, pad := 0.2) -> void:
+	if w1 - w0 <= 0.001 or v1 - v0 <= 0.001 or y1 - y0 <= 0.001:
+		return
+	var c: Vector3 = _th_pos(ctx, (w0 + w1) * 0.5, (v0 + v1) * 0.5, (y0 + y1) * 0.5)
+	var dw: float = w1 - w0
+	var dv: float = v1 - v0
+	var dy: float = y1 - y0
+	var sz: Vector3 = Vector3(dw, dy, dv) if ctx.axis_x else Vector3(dv, dy, dw)
+	list.append(Transform3D(Basis().scaled(sz), c))
+	if kind == "trim" or kind == "slab":
+		ctx.shapes.append([c, sz, Basis()])
+		if kind == "slab":
+			var flf: float = y1 / 4.7
+			var fli: int = int(round(flf))
+			if fli >= 1 and fli <= 2 and absf(y1 - float(fli) * 4.7) < 0.02:
+				floor_regions.append([Rect2(Vector2(c.x, c.z), Vector2(sz.x, sz.z)), fli])
+		return
+	ctx.shapes.append([c, sz, Basis()])
+	obstacles3.append([Rect2(Vector2(c.x, c.z), Vector2(sz.x, sz.z)), y0, y1, pad])
+
+
+func _th_hole(ctx: Dictionary, w0: float, w1: float, v0: float, v1: float, fls: Array) -> void:
+	var p0: Vector3 = _th_pos(ctx, w0, v0, 0.0)
+	var p1: Vector3 = _th_pos(ctx, w1, v1, 0.0)
+	var r := Rect2(Vector2((p0.x + p1.x) * 0.5, (p0.z + p1.z) * 0.5), Vector2(absf(p1.x - p0.x), absf(p1.z - p0.z)))
+	holes_spec.append([r, fls])
+
+
+# 一面带窗的墙：a 是沿墙方向，b 是墙厚方向
+func _th_win_span(ctx: Dictionary, ext_xf: Array, trim_xf: Array, is_long: bool, a0: float, a1: float, b0: float, b1: float, fy: float, out_max: bool) -> void:
+	var win_lo := 1.15
+	var win_hi := 2.95
+	var ch := 4.46
+	var span: float = a1 - a0
+	if span < 2.0:
+		return
+	var nb: int = maxi(1, int(round(span / 7.0)))
+	var bay: float = span / float(nb)
+	var pier_w: float = clampf(bay * 0.25, 0.7, 2.0)
+	if bay - 2.0 * pier_w < 1.6:
+		pier_w = maxf(0.5, (bay - 1.6) * 0.5)
+	var bax := func(x0: float, x1: float, y0: float, y1: float, lst: Array, kind: String) -> void:
+		if is_long:
+			_th_box(ctx, lst, x0, x1, b0, b1, y0, y1, kind, 0.5)
+		else:
+			_th_box(ctx, lst, b0, b1, x0, x1, y0, y1, kind, 0.5)
+	bax.call(a0, a1, fy, fy + win_lo, ext_xf, "ext")
+	bax.call(a0, a1, fy + win_hi, fy + ch, ext_xf, "ext")
+	var tb0: float = b1 - 0.02 if out_max else b0 - 0.10
+	var tb1: float = b1 + 0.10 if out_max else b0 + 0.02
+	for k in range(nb):
+		var bw0: float = a0 + float(k) * bay
+		var ww0: float = bw0 + pier_w
+		var ww1: float = bw0 + bay - pier_w
+		bax.call(bw0, ww0, fy + win_lo, fy + win_hi, ext_xf, "ext")
+		bax.call(ww1, bw0 + bay, fy + win_lo, fy + win_hi, ext_xf, "ext")
+		if is_long:
+			_th_box(ctx, trim_xf, ww0 - 0.14, ww0, tb0, tb1, fy + win_lo, fy + win_hi, "trim")
+			_th_box(ctx, trim_xf, ww1, ww1 + 0.14, tb0, tb1, fy + win_lo, fy + win_hi, "trim")
+			_th_box(ctx, trim_xf, ww0 - 0.14, ww1 + 0.14, tb0, tb1, fy + win_hi, fy + win_hi + 0.14, "trim")
+			_th_box(ctx, trim_xf, ww0 - 0.18, ww1 + 0.18, tb0 - 0.04, tb1 + 0.04, fy + win_lo - 0.12, fy + win_lo, "trim")
+		else:
+			_th_box(ctx, trim_xf, tb0, tb1, ww0 - 0.14, ww0, fy + win_lo, fy + win_hi, "trim")
+			_th_box(ctx, trim_xf, tb0, tb1, ww1, ww1 + 0.14, fy + win_lo, fy + win_hi, "trim")
+			_th_box(ctx, trim_xf, tb0, tb1, ww0 - 0.14, ww1 + 0.14, fy + win_hi, fy + win_hi + 0.14, "trim")
+			_th_box(ctx, trim_xf, tb0 - 0.04, tb1 + 0.04, ww0 - 0.18, ww1 + 0.18, fy + win_lo - 0.12, fy + win_lo, "trim")
+
+
+# 空心教学楼：w 沿长轴（入口在 w=-L/2 一端），v 沿短轴，走廊居中，楼梯在入口同侧尽端
+func _build_teach_hollow(cx: float, cz: float, L: float, W: float, H: float, axis_x: bool, s: float, tint: Color) -> void:
+	_ensure_mats()
+	nav_floors = 3
+	nav_floor_y = [0.0, 4.7, 9.4]
+	var ctx := {"cx": cx, "cz": cz, "axis_x": axis_x, "s": s, "shapes": []}
+	var TE := 0.35
+	var TI := 0.25
+	var CW := 2.4
+	var RL := 6.4
+	var LANE := 1.5
+	var FH := 4.7
+	var CH := 4.46
+	var SLAB := 0.24
+	var win_lo := 1.15
+	var win_hi := 2.95
+	var ext_xf: Array = []
+	var int_xf: Array = []
+	var slab_xf: Array = []
+	var trim_xf: Array = []
+	var frame_xf: Array = []
+	var w_in0: float = -(L * 0.5 - TE)
+	var w_in1: float = L * 0.5 - TE
+	var v_in: float = W * 0.5 - TE
+	var c_axis: float = cx if axis_x else cz
+	# 楼梯起步点对准格子边界，这样上/下端点的格子中心刚好落在格子正中
+	var a_world: float = round((c_axis + s * (w_in1 - RL - 2.3)) / 1.6) * 1.6
+	var a_w: float = s * (a_world - c_axis)
+
+	# ---- 外墙 ----
+	for f in range(3):
+		var fy: float = float(f) * FH
+		_th_win_span(ctx, ext_xf, trim_xf, true, -L * 0.5, L * 0.5, W * 0.5 - TE, W * 0.5, fy, true)
+		_th_win_span(ctx, ext_xf, trim_xf, true, -L * 0.5, L * 0.5, -W * 0.5, -W * 0.5 + TE, fy, false)
+		if f == 0:
+			_th_win_span(ctx, ext_xf, trim_xf, false, -W * 0.5, -1.5, -L * 0.5, -L * 0.5 + TE, fy, false)
+			_th_win_span(ctx, ext_xf, trim_xf, false, 1.5, W * 0.5, -L * 0.5, -L * 0.5 + TE, fy, false)
+			_th_box(ctx, ext_xf, -L * 0.5, -L * 0.5 + TE, -1.5, 1.5, 2.8, CH, "ext", 0.5)
+			# 入口门框
+			_th_box(ctx, frame_xf, -L * 0.5 - 0.08, -L * 0.5 + 0.06, -1.66, -1.5, 0.0, 2.94, "trim")
+			_th_box(ctx, frame_xf, -L * 0.5 - 0.08, -L * 0.5 + 0.06, 1.5, 1.66, 0.0, 2.94, "trim")
+			_th_box(ctx, frame_xf, -L * 0.5 - 0.08, -L * 0.5 + 0.06, -1.66, 1.66, 2.8, 2.94, "trim")
+		else:
+			_th_win_span(ctx, ext_xf, trim_xf, false, -W * 0.5, W * 0.5, -L * 0.5, -L * 0.5 + TE, fy, false)
+		_th_win_span(ctx, ext_xf, trim_xf, false, -W * 0.5, W * 0.5, L * 0.5 - TE, L * 0.5, fy, true)
+	# 女儿墙
+	_th_box(ctx, ext_xf, -L * 0.5, L * 0.5, W * 0.5 - TE, W * 0.5, 13.86, H, "ext", 0.5)
+	_th_box(ctx, ext_xf, -L * 0.5, L * 0.5, -W * 0.5, -W * 0.5 + TE, 13.86, H, "ext", 0.5)
+	_th_box(ctx, ext_xf, -L * 0.5, -L * 0.5 + TE, -W * 0.5, W * 0.5, 13.86, H, "ext", 0.5)
+	_th_box(ctx, ext_xf, L * 0.5 - TE, L * 0.5, -W * 0.5, W * 0.5, 13.86, H, "ext", 0.5)
+
+	# ---- 走廊墙、门、隔墙、楼板 ----
+	var total: float = w_in1 - w_in0
+	var n_rooms: int = maxi(1, int(round(total / 8.0)))
+	var rw: float = total / float(n_rooms)
+	for f in range(3):
+		var fy2: float = float(f) * FH
+		for side in [1.0, -1.0]:
+			var vs: float = CW * side
+			for k in range(n_rooms):
+				var r0: float = w_in0 + float(k) * rw
+				var r1: float = r0 + rw
+				var wc: float = (r0 + r1) * 0.5
+				var snapped: float = _grid_center(c_axis + s * wc)
+				var d_w: float = clampf(s * (snapped - c_axis), r0 + 1.35, r1 - 1.35)
+				_th_box(ctx, int_xf, r0, d_w - 1.1, vs - TI * 0.5, vs + TI * 0.5, fy2, fy2 + CH, "int", 0.2)
+				_th_box(ctx, int_xf, d_w + 1.1, r1, vs - TI * 0.5, vs + TI * 0.5, fy2, fy2 + CH, "int", 0.2)
+				_th_box(ctx, int_xf, d_w - 1.1, d_w + 1.1, vs - TI * 0.5, vs + TI * 0.5, fy2 + 2.25, fy2 + CH, "int", 0.2)
+				_th_box(ctx, int_xf, d_w - 1.1, d_w - 1.0, vs - TI * 0.5 - 0.06, vs + TI * 0.5 + 0.06, fy2, fy2 + 2.25, "trim")
+				_th_box(ctx, int_xf, d_w + 1.0, d_w + 1.1, vs - TI * 0.5 - 0.06, vs + TI * 0.5 + 0.06, fy2, fy2 + 2.25, "trim")
+			for k in range(1, n_rooms):
+				var bw: float = w_in0 + float(k) * rw
+				if side > 0.0:
+					_th_box(ctx, int_xf, bw - TI * 0.5, bw + TI * 0.5, CW, v_in, fy2, fy2 + CH, "int", 0.2)
+				else:
+					_th_box(ctx, int_xf, bw - TI * 0.5, bw + TI * 0.5, -v_in, -CW, fy2, fy2 + CH, "int", 0.2)
+	# 二层、三层楼板：两跑楼梯各占走廊一侧（北侧上行 1F→2F，南侧上行 2F→3F）
+	# 2F 在 [a, a+RL] 段北、南两条梯道都开洞，中间留一条过道；3F 只南侧开洞，北侧是封住平台的楼板
+	for f in [1, 2]:
+		var t: float = float(f) * FH
+		var y0: float = t - SLAB
+		_th_box(ctx, slab_xf, -L * 0.5 + 0.05, a_w, -W * 0.5 + 0.05, W * 0.5 - 0.05, y0, t, "slab")
+		_th_box(ctx, slab_xf, a_w, a_w + RL, CW, W * 0.5 - 0.05, y0, t, "slab")
+		_th_box(ctx, slab_xf, a_w, a_w + RL, -W * 0.5 + 0.05, -CW, y0, t, "slab")
+		_th_box(ctx, slab_xf, a_w, a_w + RL, -0.7, 0.7, y0, t, "slab")
+		if f == 2:
+			_th_box(ctx, slab_xf, a_w, a_w + RL, 0.7, CW, y0, t, "slab")
+		_th_box(ctx, slab_xf, a_w + RL, L * 0.5 - 0.05, -W * 0.5 + 0.05, W * 0.5 - 0.05, y0, t, "slab")
+	# 屋顶板
+	_th_box(ctx, slab_xf, -L * 0.5 - 0.1, L * 0.5 + 0.1, -W * 0.5 - 0.1, W * 0.5 + 0.1, 13.86, 14.10, "slab")
+	# 室内顶灯：每层走廊 3 盏，照亮走廊和两侧教室
+	for f in range(3):
+		for k in range(3):
+			var lw: float = lerp(w_in0 + 3.0, w_in1 - 5.0, float(k) / 2.0)
+			var ol := OmniLight3D.new()
+			ol.light_color = Color(1.0, 0.94, 0.84)
+			ol.light_energy = 1.5
+			ol.omni_range = 13.0
+			ol.omni_attenuation = 1.1
+			ol.shadow_enabled = false
+			ol.position = _th_pos(ctx, lw, 0.0, float(f) * FH + 3.9)
+			add_child(ol)
+
+	# 封闭区域（供寻路）：一层北侧梯道、二层两条梯道、三层南侧梯道
+	_th_hole(ctx, a_w, a_w + RL + 0.3, 0.75, CW, [0])
+	_th_hole(ctx, a_w, a_w + RL, 0.75, CW, [1])
+	_th_hole(ctx, a_w, a_w + RL, -CW, -0.75, [1, 2])
+
+	# ---- 楼梯：两条直跑梯道，并行放在走廊两侧 ----
+	var ang: float = atan2(FH, RL)
+	var rlen: float = sqrt(RL * RL + FH * FH) + 0.25
+	var rt := 0.26
+	var seg_w := 1.3
+	for k in range(2):
+		var up_w: float = 1.0 if k == 0 else -1.0
+		var lane_v: float = LANE if k == 0 else -LANE
+		var wm: float = a_w + RL * 0.5
+		var rcy: float = (float(k) + 0.5) * FH
+		var rcx: float = wm + up_w * sin(ang) * rt * 0.5
+		var rcy2: float = rcy - cos(ang) * rt * 0.5
+		var rpos: Vector3 = _th_pos(ctx, rcx, lane_v, rcy2)
+		var rsz: Vector3 = Vector3(rlen, rt, seg_w) if axis_x else Vector3(seg_w, rt, rlen)
+		var rot_deg: float = 0.0
+		if axis_x:
+			rot_deg = rad_to_deg(ang) * s * up_w
+		else:
+			rot_deg = -rad_to_deg(ang) * s * up_w
+		var rb: Basis
+		if axis_x:
+			rb = Basis(Vector3(0, 0, 1), deg_to_rad(rot_deg))
+		else:
+			rb = Basis(Vector3(1, 0, 0), deg_to_rad(rot_deg))
+		ctx.shapes.append([rpos, rsz, rb])
+		var rmi := MeshInstance3D.new()
+		var rbm := BoxMesh.new()
+		rbm.size = rsz
+		rmi.mesh = rbm
+		rmi.material_override = Mats.pbr("Concrete034", 0.85, Color(0.50, 0.49, 0.47), 1.4)
+		add_child(rmi)
+		rmi.transform = Transform3D(rb, rpos)
+	stairs_spec.append([0, _th_pos(ctx, a_w - 0.8, LANE, 0.0), _th_pos(ctx, a_w + RL + 0.8, LANE, FH)])
+	stairs_spec.append([1, _th_pos(ctx, a_w + RL + 0.8, -LANE, FH), _th_pos(ctx, a_w - 0.8, -LANE, FH * 2.0)])
+
+	# ---- 生成节点 ----
+	var body := StaticBody3D.new()
+	for sh in ctx.shapes:
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = sh[1]
+		cs.shape = bs
+		cs.transform = Transform3D(sh[2], sh[0])
+		body.add_child(cs)
+	add_child(body)
+	var brick := Mats.pbr("Concrete016", 0.9, tint * 1.05, 1.6)
+	var plaster := Mats.flat(Color(0.84, 0.82, 0.76), 0.92)
+	var slab_m := Mats.flat(Color(0.52, 0.51, 0.49), 0.92)
+	var white := Mats.flat(Color(0.90, 0.88, 0.84), 0.75)
+	var dark := Mats.flat(Color(0.16, 0.17, 0.19), 0.7)
+	_mm(ext_xf, brick)
+	_mm(int_xf, plaster)
+	_mm(slab_xf, slab_m)
+	_mm(trim_xf, white)
+	_mm(frame_xf, dark)
+
 
 func _bands(x: float, z: float, w: float, d: float, h: float, mat: Material) -> void:
 	var n := int(h / 3.4)
@@ -1687,13 +1949,14 @@ func _apply_sector(idx: int) -> void:
 func _nav_free_pos(p: Vector3) -> Vector3:
 	if nav == null:
 		return p
+	var fl: int = nav.floor_at(p.y)
 	var c: Vector2i = nav.cell_of(p)
-	if nav.is_free(c):
+	if nav.is_free(c, fl):
 		return p
-	var nf: Vector2i = nav.nearest_free(c)
+	var nf: Vector2i = nav.nearest_free(c, fl)
 	if nf.x < 0:
 		return p
-	var w: Vector3 = nav.center(nf)
+	var w: Vector3 = nav.center(nf, fl)
 	return Vector3(w.x, p.y, w.z)
 
 
@@ -1871,13 +2134,16 @@ func _count_in_zone(p_team: int) -> int:
 	for s in get_tree().get_nodes_in_group("soldiers"):
 		if not is_instance_valid(s) or s.dead or s.team != p_team:
 			continue
+		if absf(s.global_position.y - cap_pos.y) > 2.0:
+			continue
 		var d := Vector2(s.global_position.x - cap_pos.x, s.global_position.z - cap_pos.z).length()
 		if d < cap_r:
 			n += 1
 	if p_team == 0 and player and not player.dead and player.in_vehicle == null:
-		var pd := Vector2(player.global_position.x - cap_pos.x, player.global_position.z - cap_pos.z).length()
-		if pd < cap_r:
-			n += 2
+		if absf(player.global_position.y - cap_pos.y) <= 2.0:
+			var pd := Vector2(player.global_position.x - cap_pos.x, player.global_position.z - cap_pos.z).length()
+			if pd < cap_r:
+				n += 2
 	return n
 
 
