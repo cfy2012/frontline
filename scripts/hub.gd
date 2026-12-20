@@ -31,16 +31,8 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	GS.load_cfg()
 	GS.edit_mode = false
-	var f := FontFile.new()
-	if f.load_dynamic_font("C:/Windows/Fonts/msyh.ttc") == OK:
-		font = f
-	else:
-		font = ThemeDB.fallback_font
-	var m := FontFile.new()
-	if m.load_dynamic_font("C:/Windows/Fonts/consola.ttf") == OK:
-		mono = m
-	else:
-		mono = font
+	font = GS.ui_font()
+	mono = GS.mono_font()
 
 
 func _process(delta: float) -> void:
