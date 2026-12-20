@@ -153,6 +153,7 @@ func _physics_process(delta: float) -> void:
 		engine_force = 0.0
 		brake = 20.0
 		return
+	_crush_check()
 	if driver == null:
 		if ai_on:
 			_ai_drive(delta)
@@ -207,6 +208,32 @@ func _physics_process(delta: float) -> void:
 		var ydiff: float = wrapf(driver.yaw - rotation.y, -PI, PI)
 		if turret != null:
 			turret.rotation.y = lerp(turret.rotation.y, ydiff, delta * 10.0)
+
+
+# 碾压判定：车轮下/车头前有活人且车速够快就撞死（士兵与车体不做物理碰撞，避免被弹飞）
+func _crush_check() -> void:
+	var spd: float = linear_velocity.length()
+	if spd < 4.0:
+		return
+	var inv: Transform3D = global_transform.affine_inverse()
+	var killer = driver if driver != null else self
+	var dirv: Vector3 = linear_velocity.normalized() if spd > 0.01 else Vector3.FORWARD
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if not is_instance_valid(s) or s.dead:
+			continue
+		if team >= 0 and s.team == team:
+			continue
+		var lp: Vector3 = inv * s.global_position
+		if absf(lp.x) < 1.35 and absf(lp.z) < 2.65 and lp.y > -0.6 and lp.y < 2.2:
+			if driver != null and world != null:
+				world.feed_msg("载具碾压")
+			s.take_damage(160.0 + spd * 6.0, killer, dirv)
+	var p = get_tree().get_first_node_in_group("player")
+	if p != null and not p.dead and p != driver and p.in_vehicle != self and p.team != team:
+		var lp2: Vector3 = inv * p.global_position
+		if absf(lp2.x) < 1.35 and absf(lp2.z) < 2.65 and lp2.y > -0.6 and lp2.y < 2.2:
+			p.take_damage(45.0, killer, dirv)
 
 
 func _ai_ray(space: PhysicsDirectSpaceState3D, dir: Vector3, length: float) -> float:
