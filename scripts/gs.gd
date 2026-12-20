@@ -12,6 +12,19 @@ static var start_weapon := 0
 const FONT_RES := "res://assets/fonts/NotoSansSC-UI.ttf"
 static var _ui_font: Font = null
 static var _mono_font: Font = null
+static var touch = null
+static var touch_mode := 0
+static var touch_force := false
+
+
+static func touch_enabled() -> bool:
+	if touch_force or touch_mode == 1:
+		return true
+	if touch_mode == 2:
+		return false
+	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
+		return true
+	return DisplayServer.is_touchscreen_available()
 
 
 static func ui_font() -> Font:
@@ -58,6 +71,7 @@ static func load_cfg() -> void:
 	battle_min = float(cf.get_value("game", "battle_min", battle_min))
 	custom_map = String(cf.get_value("game", "custom_map", custom_map))
 	start_weapon = int(cf.get_value("game", "start_weapon", start_weapon))
+	touch_mode = int(cf.get_value("game", "touch_mode", touch_mode))
 
 
 static func save_cfg() -> void:
@@ -67,6 +81,7 @@ static func save_cfg() -> void:
 	cf.set_value("game", "battle_min", battle_min)
 	cf.set_value("game", "custom_map", custom_map)
 	cf.set_value("game", "start_weapon", start_weapon)
+	cf.set_value("game", "touch_mode", touch_mode)
 	cf.save(CFG)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(maps_dir()))
 
