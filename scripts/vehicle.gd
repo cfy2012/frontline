@@ -18,6 +18,23 @@ var muzzle_t := 0.0
 var parts: Array = []
 var throttle_override := 0.0
 var right_t := 0.0
+var team := -1
+# AI 驾驶（司机位为空时生效；玩家上车后自动让给玩家）
+var ai_on := false
+var ai_team := 0
+var ai_obj := Vector3.ZERO
+var ai_has_obj := false
+var ai_think_t := 0.0
+var ai_target = null
+var ai_fire_t := 0.0
+var ai_rev_t := 0.0
+var ai_stuck_t := 0.0
+var ai_side := 1.0
+var ai_path: Array = []
+var ai_pi := 0
+var ai_repath_t := 0.0
+var ai_last_obj := Vector3(99999, 0, 0)
+var ai_hop_t := 0.0
 
 
 func _ready() -> void:
@@ -137,6 +154,9 @@ func _physics_process(delta: float) -> void:
 		brake = 20.0
 		return
 	if driver == null:
+		if ai_on:
+			_ai_drive(delta)
+			return
 		engine_force = 0.0
 		brake = 6.0
 		steering = move_toward(steering, 0.0, delta * 2.0)
@@ -189,6 +209,182 @@ func _physics_process(delta: float) -> void:
 			turret.rotation.y = lerp(turret.rotation.y, ydiff, delta * 10.0)
 
 
+func _ai_ray(space: PhysicsDirectSpaceState3D, dir: Vector3, length: float) -> float:
+	var from: Vector3 = global_position + Vector3.UP * 1.15
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length)
+	q.exclude = [get_rid()]
+	q.collision_mask = 1
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return length
+	var col = hit.get("collider")
+	if col != null and col.is_in_group("soldiers"):
+		return length
+	return from.distance_to(hit.get("position"))
+
+
+func _ai_los(t) -> bool:
+	var tp: Vector3 = t.global_position + Vector3(0, 1.2, 0)
+	var from: Vector3 = turret.global_position + Vector3(0, 0.3, 0)
+	var q := PhysicsRayQueryParameters3D.create(from, tp)
+	q.exclude = [get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return false
+	return hit.get("collider") == t
+
+
+func _ai_find_target():
+	var best = null
+	var best_d := 92.0
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if not is_instance_valid(s) or s.dead or s.team == ai_team:
+			continue
+		var d: float = global_position.distance_to(s.global_position)
+		if d >= best_d:
+			continue
+		if not _ai_los(s):
+			continue
+		best_d = d
+		best = s
+	var p = get_tree().get_first_node_in_group("player")
+	if p != null and p.team != ai_team and not p.dead and p.in_vehicle == null:
+		var d2: float = global_position.distance_to(p.global_position)
+		if d2 < best_d and _ai_los(p):
+			best = p
+	return best
+
+
+func _ai_drive(delta: float) -> void:
+	ai_think_t -= delta
+	if ai_think_t <= 0.0:
+		ai_think_t = 0.3
+		ai_target = _ai_find_target()
+
+	var up := global_transform.basis.y
+	if up.y < 0.90 and up.y > 0.15:
+		var axis := up.cross(Vector3.UP)
+		if axis.length() > 0.001:
+			apply_torque(axis.normalized() * mass * 40.0 * (1.0 - up.y))
+		right_t = 0.0
+	elif up.y <= 0.15:
+		right_t += delta
+		if right_t > 0.7:
+			right_t = 0.0
+			_flip_upright()
+	else:
+		right_t = 0.0
+
+	# 炮塔索敌
+	if is_instance_valid(ai_target) and not ai_target.dead:
+		var tp: Vector3 = ai_target.global_position + Vector3(0, 1.2, 0)
+		var mp: Vector3 = turret.global_position + Vector3(0, 0.14, 0)
+		var dir: Vector3 = (tp - mp).normalized()
+		var want_y: float = atan2(-dir.x, -dir.z)
+		turret.rotation.y = lerp_angle(turret.rotation.y, want_y - rotation.y, delta * 3.2)
+		var world_y: float = rotation.y + turret.rotation.y
+		var err_y: float = absf(wrapf(want_y - world_y, -PI, PI))
+		ai_fire_t -= delta
+		var flat: Vector3 = tp - mp
+		flat.y = 0.0
+		if ai_fire_t <= 0.0 and flat.length() < 88.0 and err_y < 0.22:
+			ai_fire_t = 0.4
+			try_fire(mp + dir * 1.5, dir, get_rid(), world)
+	else:
+		ai_fire_t = maxf(ai_fire_t - delta, 0.0)
+
+	if not ai_has_obj:
+		engine_force = 0.0
+		brake = 8.0
+		return
+
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		fwd = Vector3(0, 0, -1)
+	fwd = fwd.normalized()
+	var fwd_spd: float = linear_velocity.dot(fwd)
+
+	var to: Vector3 = ai_obj - global_position
+	to.y = 0.0
+	var dist: float = to.length()
+	# 远距离按导航路径走，避免撞进花坛围栏出不来
+	if world != null and world.nav != null:
+		ai_repath_t -= delta
+		if ai_repath_t <= 0.0 or not ai_last_obj.is_equal_approx(ai_obj):
+			ai_repath_t = 3.0
+			ai_last_obj = ai_obj
+			ai_path = world.nav.find_path(global_position, Vector3(ai_obj.x, 0.0, ai_obj.z))
+			ai_pi = 0
+		while ai_pi < ai_path.size():
+			var wp: Vector3 = ai_path[ai_pi]
+			var wd: float = Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
+			# 取稍前一个路点做转向目标，太贴近就跳过
+			if wd < 5.5 and ai_pi < ai_path.size() - 1:
+				ai_pi += 1
+				continue
+			to = Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
+			break
+		if ai_pi >= ai_path.size():
+			to = ai_obj - global_position
+			to.y = 0.0
+	var desired: Vector3 = to.normalized() if to.length() > 0.01 else Vector3(0, 0, -1)
+	var space := get_world_3d().direct_space_state
+	var slow := false
+	if dist > 8.0:
+		var ahead: float = _ai_ray(space, desired, 9.0)
+		if ahead < 8.0:
+			slow = true
+			var ld: Vector3 = desired.rotated(Vector3.UP, 0.62)
+			var rd: Vector3 = desired.rotated(Vector3.UP, -0.62)
+			var lf: float = _ai_ray(space, ld, 13.0)
+			var rf: float = _ai_ray(space, rd, 13.0)
+			if lf > rf:
+				desired = ld
+			else:
+				desired = rd
+		elif ahead < 12.0:
+			slow = true
+	var yaw_t: float = atan2(-desired.x, -desired.z)
+	var err: float = wrapf(yaw_t - rotation.y, -PI, PI)
+	var steer_lim: float = STEER_MAX * clampf(1.0 - absf(fwd_spd) / 20.0, 0.14, 1.0)
+	var th := 0.0
+	if ai_rev_t > 0.0:
+		ai_rev_t -= delta
+		th = -1.0
+		steering = move_toward(steering, ai_side * steer_lim * 0.9, delta * 3.0)
+	elif dist < 8.0 and not slow:
+		# 到据点附近：慢速原地小范围巡弋
+		steering = move_toward(steering, clampf(-err * 2.0, -1.0, 1.0) * steer_lim, delta * 2.2)
+		th = 0.4 if absf(err) > 0.45 else 0.0
+	else:
+		steering = move_toward(steering, clampf(-err * 2.4, -1.0, 1.0) * steer_lim, delta * 2.6)
+		th = 1.0 if absf(err) < 0.7 else (0.5 if absf(err) < 1.4 else 0.25)
+		if slow:
+			th = minf(th, 0.45)
+		if th > 0.05 and fwd_spd < 0.7:
+			ai_stuck_t += delta
+			if ai_stuck_t > 1.8:
+				ai_stuck_t = 0.0
+				ai_rev_t = 1.1
+				ai_side = -ai_side
+				ai_repath_t = 0.0
+				ai_path.clear()
+				ai_pi = 0
+		else:
+			ai_stuck_t = 0.0
+	if absf(th) > 0.01:
+		var limit: float = 30.0 if th > 0.0 else -10.0
+		var ratio: float = clampf(1.0 - absf(fwd_spd) / absf(limit), 0.0, 1.0)
+		engine_force = -th * (ENGINE if th > 0.0 else REVERSE) * (0.35 + 0.65 * ratio)
+		brake = 0.0
+	else:
+		engine_force = 0.0
+		brake = 8.0
+
+
 func _flip_upright() -> void:
 	var yw := rotation.y
 	global_transform = Transform3D(Basis(Vector3.UP, yw), global_position + Vector3(0, 1.1, 0))
@@ -215,12 +411,16 @@ func try_fire(origin: Vector3, dir: Vector3, exclude_rid: RID, world_ref) -> voi
 		return
 	var col = hit.get("collider")
 	if col != null and col != self and col.has_method("take_damage"):
-		col.take_damage(75.0, self)
+		var friendly: bool = team >= 0 and col.has_method("add_kill") and col.get("team") == team
+		if not friendly:
+			col.take_damage(75.0, self)
 	# 机炮弹片溅射
 	var hp: Vector3 = hit.get("position")
 	for node in get_tree().get_nodes_in_group("soldiers"):
 		var s = node
 		if is_instance_valid(s) and not s.dead and s != col:
+			if team >= 0 and s.team == team:
+				continue
 			var d: float = s.global_position.distance_to(hp)
 			if d < 2.6:
 				s.take_damage(55.0 * (1.0 - d / 2.6), self)
