@@ -4,8 +4,9 @@ const MAP := 800.0
 const LEVEL := "res://scenes/level.tscn"
 const ENEMY_SPAWN := Vector3(242, 0.05, -132)
 const ALLY_SPAWN := Vector3(176, 0.05, 132)
-const ALLY_MAX := 6
+const ALLY_MAX := 5
 const ENEMY_MAX := 5
+var enemy_cap := ENEMY_MAX
 const CAP_POS := Vector3(241.6, 0, 24.9)
 const CAP_R := 8.0
 const SCORE_MAX := 200.0
@@ -182,6 +183,7 @@ func _ready() -> void:
 	ally_spawn = map_def.get("ally", ally_spawn)
 	enemy_spawn = map_def.get("enemy", enemy_spawn)
 	ally_yaw = float(map_def.get("ally_yaw", 0.0))
+	enemy_cap = int(map_def.get("enemy_max", ENEMY_MAX))
 	sectors.clear()
 	for sd in map_def.get("sectors", []):
 		var sp: Vector3
@@ -231,8 +233,8 @@ func _ready() -> void:
 		return
 	_build_capture_zone()
 	_apply_sector(0)
-	_spawn_wave(6)
-	for k in range(6):
+	_spawn_wave(enemy_cap)
+	for k in range(ALLY_MAX - 1):
 		var p2 := ally_spawn + Vector3(k * 2.6, 0.0, randf_range(-1.2, 1.2))
 		_spawn_soldier(0, p2)
 	_spawn_vehicles()
@@ -1985,14 +1987,14 @@ func _enemy_base() -> Vector3:
 	if d.length() < 1.0:
 		d = Vector2(0, -1)
 	d = d.normalized()
-	var base := Vector3(cap_pos.x + d.x * 62.0, 0.05, cap_pos.z + d.y * 62.0)
+	var base := Vector3(cap_pos.x + d.x * 40.0, 0.05, cap_pos.z + d.y * 40.0)
 	var away := Vector2(base.x - ally_spawn.x, base.z - ally_spawn.z)
-	if away.length() < 80.0:
+	if away.length() < 70.0:
 		var dd := Vector2(enemy_spawn.x - ally_spawn.x, enemy_spawn.z - ally_spawn.z)
 		if dd.length() < 1.0:
 			dd = Vector2(0, -1)
 		dd = dd.normalized()
-		base = Vector3(ally_spawn.x + dd.x * 80.0, 0.05, ally_spawn.z + dd.y * 80.0)
+		base = Vector3(ally_spawn.x + dd.x * 70.0, 0.05, ally_spawn.z + dd.y * 70.0)
 	base.x = clampf(base.x, -385.0, 385.0)
 	base.z = clampf(base.z, -385.0, 385.0)
 	return _nav_free_pos(base)
@@ -2003,7 +2005,7 @@ func _ally_base() -> Vector3:
 	if d.length() < 1.0:
 		d = Vector2(0, 1)
 	d = d.normalized()
-	var base := Vector3(cap_pos.x + d.x * 40.0, 0.05, cap_pos.z + d.y * 40.0)
+	var base := Vector3(cap_pos.x + d.x * 50.0, 0.05, cap_pos.z + d.y * 50.0)
 	base.x = clampf(base.x, -385.0, 385.0)
 	base.z = clampf(base.z, -385.0, 385.0)
 	return _nav_free_pos(base)
@@ -2185,9 +2187,9 @@ func _process(delta: float) -> void:
 	var theirs := _count_in_zone(1)
 
 	if ours > theirs:
-		cap_prog = minf(1.0, cap_prog + delta * 0.11 * (1.0 + 0.35 * float(mini(ours - theirs - 1, 3))))
+		cap_prog = minf(1.0, cap_prog + delta * 0.095 * (1.0 + 0.35 * float(mini(ours - theirs - 1, 3))))
 	elif theirs > ours:
-		cap_prog = maxf(-1.0, cap_prog - delta * 0.09 * (1.0 + 0.25 * float(mini(theirs - ours - 1, 3))))
+		cap_prog = maxf(-1.0, cap_prog - delta * 0.11 * (1.0 + 0.25 * float(mini(theirs - ours - 1, 3))))
 
 	if cap_prog >= 1.0 and cap_team != 1:
 		cap_team = 1
@@ -2218,7 +2220,7 @@ func _process(delta: float) -> void:
 
 	wave_t -= delta
 	if wave_t <= 0.0:
-		wave_t = 4.2
+		wave_t = 4.6
 		var enemies := 0
 		var allies := 0
 		for s in get_tree().get_nodes_in_group("soldiers"):
@@ -2228,8 +2230,8 @@ func _process(delta: float) -> void:
 				enemies += 1
 			else:
 				allies += 1
-		if enemies < ENEMY_MAX:
-			_spawn_wave(mini(1, ENEMY_MAX - enemies))
+		if enemies < enemy_cap:
+			_spawn_wave(mini(2, enemy_cap - enemies))
 		if allies < ALLY_MAX and tickets_us > 0.0:
 			var n := mini(2, ALLY_MAX - allies)
 			var base := _ally_base()
