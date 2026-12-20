@@ -40,6 +40,9 @@ jobs:
           unzip -o /tmp/godot/templates.tpz -d /tmp/godot/tpl
           cp /tmp/godot/tpl/templates/* "$HOME/.local/share/godot/export_templates/4.8.stable/"
 
+      - name: Prepare export dir
+        run: mkdir -p site/web
+
       - name: Export web build
         run: godot --headless --export-release "Web"
 
