@@ -381,8 +381,8 @@ func _engage(delta: float) -> void:
 
 	if dist > FIRE_RANGE * 0.85:
 		repath_t -= delta
-		if repath_t <= 0.0 or path.is_empty():
-			repath_t = 0.8
+		if repath_t <= 0.0:
+			repath_t = 1.2 + randf() * 0.4
 			var tt := target.global_position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
 			path = nav.find_path(global_position, tt)
 			paths += 1
@@ -439,10 +439,13 @@ func _advance(delta: float) -> void:
 
 	if state == ST_MOVE:
 		repath_t -= delta
-		if repath_t <= 0.0 or path.is_empty():
-			repath_t = 1.0 + randf() * 0.5
-			var p := goal
+		if path_i >= path.size() and not path.is_empty() and repath_t > 0.2:
+			# 走到路径尽头，短延迟后重新规划
+			repath_t = 0.12 + randf() * 0.2
+		if repath_t <= 0.0:
 			var chase := sees and is_instance_valid(target) and global_position.distance_to(target.global_position) < (16.0 if team == 0 else 26.0)
+			repath_t = (0.9 + randf() * 0.5) if chase else (3.0 + randf() * 2.0)
+			var p := goal
 			if chase:
 				p = target.global_position + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
 			else:
@@ -451,6 +454,8 @@ func _advance(delta: float) -> void:
 			path = nav.find_path(global_position, p)
 			paths += 1
 			path_i = 0
+			if path.is_empty():
+				repath_t = 0.7 + randf() * 0.4
 		if _follow_path(delta, SPRINT if hp > 40.0 and not is_instance_valid(target) else SPEED):
 			has_goal = false
 
