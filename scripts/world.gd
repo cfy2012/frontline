@@ -2100,6 +2100,11 @@ func _setup_hud() -> void:
 	layer.add_child(hud)
 	hud.player = player
 	hud.world = self
+	if GS.touch_enabled():
+		var t: Control = load("res://scripts/touch.gd").new()
+		t.set("player", player)
+		t.set("world", self)
+		layer.add_child(t)
 
 
 func feed_msg(msg: String) -> void:
@@ -2509,6 +2514,9 @@ func toggle_pause() -> void:
 		return
 	paused_flag = not paused_flag
 	get_tree().paused = paused_flag
+	if GS.touch != null and is_instance_valid(GS.touch):
+		GS.touch.call("reset_all")
+		GS.touch.visible = not paused_flag
 	if paused_flag:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		pause_layer = CanvasLayer.new()
