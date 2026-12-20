@@ -50,6 +50,8 @@ var crouching := false
 var threat := Vector3.ZERO
 var last_hitter = null
 var threat_t := 0.0
+var stuck_t := 0.0
+var last_pos := Vector3.ZERO
 
 var rig: Node3D
 var leg_l: Node3D
@@ -319,6 +321,21 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_animate(delta)
+	# 卡住检测：该走却没挪动（被墙角、门框或掩体夹住）就丢掉旧路线马上重算
+	if state == ST_MOVE and not path.is_empty() and path_i < path.size():
+		stuck_t += delta
+		if stuck_t >= 0.9:
+			var moved: float = Vector2(global_position.x - last_pos.x, global_position.z - last_pos.z).length()
+			if moved < 0.35:
+				path.clear()
+				path_i = 0
+				repath_t = 0.0
+				goal = objective + slot
+			stuck_t = 0.0
+			last_pos = global_position
+	else:
+		stuck_t = 0.0
+		last_pos = global_position
 
 
 func _animate(delta: float) -> void:
@@ -503,14 +520,15 @@ func _seek_cover() -> bool:
 		return false
 	var best := Vector3.ZERO
 	var best_s := -1e9
+	var fl: int = nav.floor_at(global_position.y)
 	for i in range(10):
 		var a := randf() * TAU
 		var r := 5.0 + randf() * 8.0
 		var p := global_position + Vector3(cos(a) * r, 0.0, sin(a) * r)
-		var c := nav.nearest_free(nav.cell_of(p))
-		if c.x < 0 or not nav.is_free(c):
+		var c := nav.nearest_free(nav.cell_of(p), fl)
+		if c.x < 0 or not nav.is_free(c, fl):
 			continue
-		var w := nav.center(c)
+		var w := nav.center(c, fl)
 		if not _covered_from(w, target):
 			continue
 		var d := w.distance_to(global_position)
