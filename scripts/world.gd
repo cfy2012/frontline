@@ -59,6 +59,7 @@ var _cover_nodes: Array = []
 var _cover_obs: Array = []
 var prev_player_dead := false
 var vehicles: Array = []
+var veh_respawn_t := 20.0
 var captured: Array = []
 var p_score := 0
 var pickups: Array = []
@@ -1939,11 +1940,12 @@ func _apply_sector(idx: int) -> void:
 	deploy_idx = 0
 	var obj := _nav_free_pos(cap_pos)
 	for s in get_tree().get_nodes_in_group("soldiers"):
-		if is_instance_valid(s):
-			s.objective = obj
-			s.path.clear()
-			s.path_i = 0
-			s.repath_t = randf() * 0.6
+		if is_instance_valid(s) and not s.dead:
+			s.set_objective(obj, cap_r)
+	for v in vehicles:
+		if is_instance_valid(v) and v.ai_on:
+			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
+			v.ai_has_obj = true
 
 
 func _nav_free_pos(p: Vector3) -> Vector3:
@@ -2043,9 +2045,14 @@ func _apply_deploy() -> void:
 
 func _spawn_soldier(p_team: int, pos: Vector3) -> void:
 	var s := Soldier.new()
-	s.setup(p_team, nav, CAP_POS)
+	s.setup(p_team, nav, _nav_free_pos(cap_pos), cap_r)
 	add_child(s)
 	s.global_position = _nav_free_pos(pos)
+	# 士兵与载具互不碰撞：避免车把兵顶飞/兵卡在车轮下
+	for v in vehicles:
+		if is_instance_valid(v):
+			s.add_collision_exception_with(v)
+			v.add_collision_exception_with(s)
 
 
 func _spawn_wave(count: int) -> void:
@@ -2230,15 +2237,41 @@ func _process(delta: float) -> void:
 		_spawn_pickup("airdrop", ap, 50.0)
 		feed_msg("空投补给已投放，注意伞降位置")
 
+	# 载具全部被打爆后，隔一段时间在出发点补一辆
+	if not vehicles.is_empty():
+		veh_respawn_t -= delta
+		if veh_respawn_t <= 0.0:
+			veh_respawn_t = 6.0
+			var alive := 0
+			for v in vehicles:
+				if is_instance_valid(v) and not v.dead:
+					alive += 1
+			if alive == 0:
+				_spawn_vehicles()
+
 
 
 func _spawn_vehicles() -> void:
+	vehicles.clear()
+	var idx := 0
 	for vp in map_def.get("vehicles", []):
 		var v := Vehicle.new()
 		v.world = self
 		add_child(v)
 		v.global_position = vp
+		if idx == 0:
+			# 头一辆车由我方 AI 驾驶：自己开到据点附近，炮塔自动索敌开火
+			v.ai_on = true
+			v.ai_team = 0
+			v.team = 0
+			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
+			v.ai_has_obj = true
+		for s in get_tree().get_nodes_in_group("soldiers"):
+			if is_instance_valid(s):
+				s.add_collision_exception_with(v)
+				v.add_collision_exception_with(s)
 		vehicles.append(v)
+		idx += 1
 
 
 func _setup_editor() -> void:
