@@ -73,6 +73,7 @@ static func def(id: String) -> Dictionary:
 				"ally": Vector3(241.6, 0.2, 136.0),
 				"enemy": Vector3(242, 0.05, -132),
 				"ally_yaw": 0.0,
+				"enemy_max": 8,
 				"sectors": [
 					[Vector3(241.6, 0, 106), 9.0, "校门"],
 					[Vector3(241.6, 0, 24.9), 9.0, "中心广场"],
