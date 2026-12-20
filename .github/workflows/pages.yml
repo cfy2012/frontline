@@ -41,7 +41,7 @@ jobs:
           cp /tmp/godot/tpl/templates/* "$HOME/.local/share/godot/export_templates/4.8.stable/"
 
       - name: Export web build
-        run: godot --headless --export-release "Web Release" site/web
+        run: godot --headless --export-release "Web" site/web
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
