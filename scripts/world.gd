@@ -49,6 +49,8 @@ var sun_node: DirectionalLight3D
 var editor
 var edit_blocks: Array = []
 var edit_nodes: Array = []
+var _cover_nodes: Array = []
+var _cover_obs: Array = []
 var prev_player_dead := false
 var vehicles: Array = []
 var captured: Array = []
@@ -217,6 +219,7 @@ func _ready() -> void:
 	if not GS.edit_mode:
 		_build_sector_cover()
 	nav = NavGrid.new(MAP, 1.6, obstacles)
+	_ensure_sectors_connected()
 	_spawn_player()
 	if GS.start_weapon > 0:
 		player.switch_weapon(clampi(GS.start_weapon, 0, Player.WEAPONS.size() - 1))
@@ -891,14 +894,22 @@ func _barrier(pos: Vector3, yaw: float, w: float, d: float, h: float, mat: Mater
 
 
 func _build_sector_cover() -> void:
+	_cover_nodes.clear()
+	_cover_obs.clear()
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
 	var sheet := Mats.metal(3.0, Color(0.36, 0.38, 0.36))
 	for sd in sectors:
 		var c: Vector3 = sd[0]
 		var rr: float = float(sd[1]) * 0.86
+		# 朝我方来路留出缺口，避免掩体环把据点围成死胡同
+		var to_ally: float = atan2(ally_spawn.z - c.z, ally_spawn.x - c.x)
+		var ch0 := get_child_count()
+		var ob0 := obstacles.size()
 		for k in range(10):
 			var a: float = float(k) / 10.0 * TAU + 0.22 + float((int(c.x) + int(c.z)) % 5) * 0.12
+			if cos(a - to_ally) > 0.5:
+				continue
 			var px: float = c.x + cos(a) * rr
 			var pz: float = c.z + sin(a) * rr
 			if not _spot_free(px, pz, 2.0):
@@ -909,6 +920,51 @@ func _build_sector_cover() -> void:
 				_barrier(Vector3(px, 0.0, pz), rad_to_deg(a) + 90.0, 3.4, 0.55, 1.35, concrete)
 			else:
 				_barrier(Vector3(px, 0.0, pz), rad_to_deg(a) + 90.0, 2.8, 0.9, 1.9, sheet)
+		_cover_nodes.append(get_children().slice(ch0))
+		_cover_obs.append([ob0, obstacles.size()])
+
+
+# 掩体环如果恰好和建筑一起把据点封成孤岛，士兵就再也走不进来。
+# 烘焙完寻路网格后检查一遍连通性，被围死的据点直接撤掉它周围的掩体环再重新烘焙。
+func _ensure_sectors_connected() -> void:
+	if nav == null or sectors.is_empty() or _cover_nodes.is_empty():
+		return
+	for attempt in range(sectors.size()):
+		var ac: Vector2i = nav.cell_of(ally_spawn)
+		if not nav.is_free(ac):
+			ac = nav.nearest_free(ac)
+		if ac.x < 0:
+			return
+		var ally_comp: int = nav.comp[ac.y * nav.n + ac.x]
+		var bad := -1
+		for si in range(mini(sectors.size(), _cover_nodes.size())):
+			var c: Vector3 = sectors[si][0]
+			var cc: Vector2i = nav.cell_of(c)
+			if not nav.is_free(cc):
+				cc = nav.nearest_free(cc)
+			if cc.x < 0 or nav.comp[cc.y * nav.n + cc.x] != ally_comp:
+				bad = si
+				break
+		if bad < 0:
+			return
+		for nd in _cover_nodes[bad]:
+			if is_instance_valid(nd):
+				if nd.get_parent() == self:
+					remove_child(nd)
+				nd.queue_free()
+		_cover_nodes[bad] = []
+		var rg: Array = _cover_obs[bad]
+		var lo: int = int(rg[0])
+		var cnt: int = int(rg[1]) - lo
+		for k in range(cnt):
+			if lo < obstacles.size():
+				obstacles.remove_at(lo)
+		for sj in range(bad + 1, _cover_obs.size()):
+			_cover_obs[sj][0] = int(_cover_obs[sj][0]) - cnt
+			_cover_obs[sj][1] = int(_cover_obs[sj][1]) - cnt
+		_cover_obs[bad] = [lo, lo]
+		nav = NavGrid.new(MAP, 1.6, obstacles)
+	print("sector connectivity: cover rings removed but a sector is still cut off")
 
 
 func _sandbag_line(pos: Vector3, yaw: float, count: int, mat: Material) -> void:
@@ -1619,9 +1675,26 @@ func _apply_sector(idx: int) -> void:
 	front_point = rally
 	front_yaw = _yaw_to(rally, cap_pos)
 	deploy_idx = 0
+	var obj := _nav_free_pos(cap_pos)
 	for s in get_tree().get_nodes_in_group("soldiers"):
 		if is_instance_valid(s):
-			s.objective = cap_pos
+			s.objective = obj
+			s.path.clear()
+			s.path_i = 0
+			s.repath_t = randf() * 0.6
+
+
+func _nav_free_pos(p: Vector3) -> Vector3:
+	if nav == null:
+		return p
+	var c: Vector2i = nav.cell_of(p)
+	if nav.is_free(c):
+		return p
+	var nf: Vector2i = nav.nearest_free(c)
+	if nf.x < 0:
+		return p
+	var w: Vector3 = nav.center(nf)
+	return Vector3(w.x, p.y, w.z)
 
 
 
@@ -1656,7 +1729,7 @@ func _enemy_base() -> Vector3:
 		base = Vector3(ally_spawn.x + dd.x * 80.0, 0.05, ally_spawn.z + dd.y * 80.0)
 	base.x = clampf(base.x, -385.0, 385.0)
 	base.z = clampf(base.z, -385.0, 385.0)
-	return base
+	return _nav_free_pos(base)
 
 
 func _ally_base() -> Vector3:
@@ -1667,7 +1740,7 @@ func _ally_base() -> Vector3:
 	var base := Vector3(cap_pos.x + d.x * 40.0, 0.05, cap_pos.z + d.y * 40.0)
 	base.x = clampf(base.x, -385.0, 385.0)
 	base.z = clampf(base.z, -385.0, 385.0)
-	return base
+	return _nav_free_pos(base)
 
 
 func deploy_list() -> Array:
@@ -1709,7 +1782,7 @@ func _spawn_soldier(p_team: int, pos: Vector3) -> void:
 	var s := Soldier.new()
 	s.setup(p_team, nav, CAP_POS)
 	add_child(s)
-	s.global_position = pos
+	s.global_position = _nav_free_pos(pos)
 
 
 func _spawn_wave(count: int) -> void:
