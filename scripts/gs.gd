@@ -9,6 +9,39 @@ static var edit_mode := false
 static var edit_slot := ""
 static var start_weapon := 0
 
+const FONT_RES := "res://assets/fonts/NotoSansSC-UI.ttf"
+static var _ui_font: Font = null
+static var _mono_font: Font = null
+
+
+static func ui_font() -> Font:
+	if _ui_font != null:
+		return _ui_font
+	if not OS.has_feature("web"):
+		var f := FontFile.new()
+		if f.load_dynamic_font("C:/Windows/Fonts/msyh.ttc") == OK:
+			_ui_font = f
+			return _ui_font
+	var res = load(FONT_RES)
+	if res is Font:
+		_ui_font = res
+	else:
+		_ui_font = ThemeDB.fallback_font
+	return _ui_font
+
+
+static func mono_font() -> Font:
+	if _mono_font != null:
+		return _mono_font
+	if not OS.has_feature("web"):
+		var m := FontFile.new()
+		if m.load_dynamic_font("C:/Windows/Fonts/consola.ttf") == OK:
+			_mono_font = m
+			return _mono_font
+	_mono_font = ui_font()
+	return _mono_font
+
+
 const CFG := "user://frontline.cfg"
 
 
