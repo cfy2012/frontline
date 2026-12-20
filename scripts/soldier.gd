@@ -45,6 +45,7 @@ var was_sees := false
 var vet := 1.0
 var objective := Vector3.ZERO
 var slot := Vector3.ZERO
+var zone_r := 9.0
 var cap_shape: CollisionShape3D
 var crouching := false
 var threat := Vector3.ZERO
@@ -71,14 +72,39 @@ static var paths := 0
 static var _mat_cache: Dictionary = {}
 
 
-func setup(p_team: int, p_nav: NavGrid, obj := Vector3.ZERO) -> void:
+func setup(p_team: int, p_nav: NavGrid, obj := Vector3.ZERO, r := 9.0) -> void:
 	team = p_team
 	nav = p_nav
 	objective = obj
+	zone_r = r
 	vet = 0.75 + randf() * 0.5
+	slot = _new_slot()
+	goal = objective + slot
+
+
+func set_objective(p: Vector3, r := 9.0) -> void:
+	objective = p
+	zone_r = r
+	slot = _new_slot()
+	goal = objective + slot
+	path.clear()
+	path_i = 0
+	repath_t = randf() * 0.6
+
+
+func _new_slot() -> Vector3:
+	# 据点范围内的随机站位点（落在障碍里就吸到最近可走格）
+	var rr: float = sqrt(randf()) * minf(zone_r * 0.7, 8.5)
 	var a := randf() * TAU
-	var r := sqrt(randf()) * 7.5
-	slot = Vector3(cos(a) * r, 0.0, sin(a) * r)
+	var p: Vector3 = objective + Vector3(cos(a) * rr, 0.0, sin(a) * rr)
+	if nav != null:
+		var c: Vector2i = nav.cell_of(p)
+		if not nav.is_free(c, 0):
+			var nf: Vector2i = nav.nearest_free(c, 0)
+			if nf.x >= 0:
+				var w: Vector3 = nav.center(nf, 0)
+				p = Vector3(w.x, 0.0, w.z)
+	return Vector3(p.x - objective.x, 0.0, p.z - objective.z)
 
 
 func _ready() -> void:
@@ -307,7 +333,14 @@ func _physics_process(delta: float) -> void:
 		react_t = (0.32 + randf() * 0.22) / vet
 	was_sees = sees
 
-	if sees:
+	if sees and dist > 24.0:
+		# 远处敌人：边推进边还击，不再原地对射耽误占点
+		_advance(delta)
+		if is_instance_valid(target):
+			_face(target.global_position, delta, 5.0)
+			if dist < FIRE_RANGE and react_t <= 0.0:
+				_try_shoot(dist)
+	elif sees:
 		_engage(delta)
 	else:
 		_advance(delta)
@@ -315,11 +348,24 @@ func _physics_process(delta: float) -> void:
 			threat_t -= delta
 			_face(threat, delta, 1.2)
 
+	# 人群避让按帧率无关的加速度叠加，并限幅，避免人挤人时被弹飞
 	var sep := _separation()
-	velocity.x += sep.x
-	velocity.z += sep.z
+	var sep_k: float = minf(delta * 12.0, 1.0)
+	velocity.x += sep.x * sep_k
+	velocity.z += sep.z * sep_k
+	var hspd: float = Vector2(velocity.x, velocity.z).length()
+	if hspd > 7.5:
+		var hs: float = 7.5 / hspd
+		velocity.x *= hs
+		velocity.z *= hs
 
 	move_and_slide()
+	# 掉出地图兜底：直接移除，避免继续计入兵力
+	if global_position.y < -6.0:
+		dead = true
+		remove_from_group("soldiers")
+		queue_free()
+		return
 	_animate(delta)
 	# 卡住检测：该走却没挪动（被墙角、门框或掩体夹住）就丢掉旧路线马上重算
 	if state == ST_MOVE and not path.is_empty() and path_i < path.size():
@@ -330,7 +376,17 @@ func _physics_process(delta: float) -> void:
 				path.clear()
 				path_i = 0
 				repath_t = 0.0
+				slot = _new_slot()
 				goal = objective + slot
+				# 真卡死了：往侧面挪一步绕开（只挪到可走格里）
+				var mv := Vector3(velocity.x, 0.0, velocity.z)
+				if mv.length() > 0.3 and nav != null:
+					var sdv: Vector3 = mv.normalized().cross(Vector3.UP)
+					for sgn in [1.0, -1.0]:
+						var np: Vector3 = global_position + sdv * sgn * 1.1
+						if nav.is_free(nav.cell_of(np), nav.floor_at(np.y)):
+							global_position = np
+							break
 			stuck_t = 0.0
 			last_pos = global_position
 	else:
@@ -396,6 +452,22 @@ func _engage(delta: float) -> void:
 	if dist > PREF_MAX * 1.4 and hp < 20.0 and _seek_cover():
 		return
 
+	# 还没进圈：边打边往据点里压，不围着圈外对射
+	var d_obj: float = Vector2(global_position.x - objective.x, global_position.z - objective.z).length()
+	if d_obj > zone_r * 0.55 and absf(global_position.y - objective.y) < 2.5:
+		repath_t -= delta
+		if repath_t <= 0.0 or path.is_empty():
+			repath_t = 1.0 + randf() * 0.8
+			path = nav.find_path(global_position, goal)
+			path_i = 0
+			paths += 1
+		_follow_path(delta, SPEED)
+		if is_instance_valid(target):
+			_face(target.global_position, delta, 5.0)
+		if react_t <= 0.0 and dist < FIRE_RANGE:
+			_try_shoot(dist)
+		return
+
 	if dist > FIRE_RANGE * 0.85:
 		repath_t -= delta
 		if repath_t <= 0.0:
@@ -447,6 +519,12 @@ func _engage(delta: float) -> void:
 
 
 func _advance(delta: float) -> void:
+	# 目标丢失/脱离交战后要从交战状态切回行军，否则会沿着最后一帧的速度一直滑出去
+	if state == ST_ENGAGE:
+		state = ST_MOVE
+		path.clear()
+		path_i = 0
+		repath_t = 0.0
 	if state == ST_COVER:
 		if _follow_path(delta, SPEED):
 			hold_t -= delta
@@ -456,25 +534,34 @@ func _advance(delta: float) -> void:
 
 	if state == ST_MOVE:
 		repath_t -= delta
-		if path_i >= path.size() and not path.is_empty() and repath_t > 0.2:
+		if path_i >= path.size() and not path.is_empty() and repath_t > 0.25 and not sees:
 			# 走到路径尽头，短延迟后重新规划
 			repath_t = 0.12 + randf() * 0.2
 		if repath_t <= 0.0:
 			var chase := sees and is_instance_valid(target) and global_position.distance_to(target.global_position) < (16.0 if team == 0 else 26.0)
-			repath_t = (0.9 + randf() * 0.5) if chase else (3.0 + randf() * 2.0)
-			var p := goal
+			var d_obj: float = Vector2(global_position.x - objective.x, global_position.z - objective.z).length()
+			var arrived: bool = d_obj < zone_r * 0.85 and absf(global_position.y - objective.y) < 2.5
 			if chase:
-				p = target.global_position + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
+				repath_t = 0.9 + randf() * 0.5
+				var p := target.global_position + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
+				path = nav.find_path(global_position, p)
+				path_i = 0
+				if path.is_empty():
+					repath_t = 0.7 + randf() * 0.4
 			else:
+				if arrived and (path_i >= path.size() or randf() < 0.35):
+					# 已进据点：换个站位继续在圈里游动，不站桩
+					slot = _new_slot()
+				elif path_i >= path.size() and not path.is_empty() and randf() < 0.4:
+					slot = _new_slot()
 				goal = objective + slot
-				p = goal
-			path = nav.find_path(global_position, p)
+				repath_t = (1.2 + randf() * 1.4) if arrived else (3.0 + randf() * 2.0)
+				path = nav.find_path(global_position, goal)
+				path_i = 0
+				if path.is_empty():
+					repath_t = 0.6 + randf() * 0.5
 			paths += 1
-			path_i = 0
-			if path.is_empty():
-				repath_t = 0.7 + randf() * 0.4
-		if _follow_path(delta, SPRINT if hp > 40.0 and not is_instance_valid(target) else SPEED):
-			has_goal = false
+		_follow_path(delta, SPRINT if hp > 40.0 and not is_instance_valid(target) else SPEED)
 
 
 func _follow_path(delta: float, spd: float) -> bool:
