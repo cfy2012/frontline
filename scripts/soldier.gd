@@ -17,6 +17,7 @@ const ST_COVER := 2
 
 var team := 1
 var hp := MAX_HP
+var max_hp := MAX_HP
 var nav: NavGrid
 var target: Node3D
 var path: Array = []
@@ -77,7 +78,15 @@ func setup(p_team: int, p_nav: NavGrid, obj := Vector3.ZERO, r := 9.0) -> void:
 	nav = p_nav
 	objective = obj
 	zone_r = r
-	vet = 0.75 + randf() * 0.5
+	if team == 1:
+		# 守方老兵：更准、伤害更高、反应更快、血量更厚
+		vet = 0.95 + randf() * 0.40
+		hp = MAX_HP * 1.08
+		max_hp = hp
+	else:
+		vet = 0.70 + randf() * 0.40
+		hp = MAX_HP
+		max_hp = MAX_HP
 	slot = _new_slot()
 	goal = objective + slot
 
