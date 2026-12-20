@@ -18,21 +18,9 @@ var pulse := 0.0
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var path := "C:/Windows/Fonts/msyh.ttc"
-	if FileAccess.file_exists(path):
-		var f := FontFile.new()
-		if f.load_dynamic_font(path) == OK:
-			font = f
-			zh = true
-	if font == null:
-		font = ThemeDB.fallback_font
-	var mp := "C:/Windows/Fonts/consola.ttf"
-	if FileAccess.file_exists(mp):
-		var m := FontFile.new()
-		if m.load_dynamic_font(mp) == OK:
-			mono = m
-	if mono == null:
-		mono = font
+	font = GS.ui_font()
+	zh = true
+	mono = GS.mono_font()
 
 
 func _process(delta: float) -> void:
