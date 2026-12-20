@@ -41,7 +41,18 @@ jobs:
           cp /tmp/godot/tpl/templates/* "$HOME/.local/share/godot/export_templates/4.8.stable/"
 
       - name: Export web build
-        run: godot --headless --export-release "Web" site/web
+        run: godot --headless --export-release "Web"
+
+      - name: Arrange web build under site/web
+        run: |
+          mkdir -p site/web
+          if [ -f site/web.html ]; then
+            mv site/web.html site/web/index.html
+            for f in web.js web.wasm web.pck web.audio.worklet.js web.audio.position.worklet.js; do
+              [ -f "site/$f" ] && mv "site/$f" "site/web/$f"
+            done
+          fi
+          ls -R site/web
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
