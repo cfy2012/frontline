@@ -174,6 +174,9 @@ func _physics_process(delta: float) -> void:
 		st -= 1.0
 	if Input.is_physical_key_pressed(KEY_D):
 		st += 1.0
+	if driver is Player and GS.touch != null and is_instance_valid(GS.touch):
+		th = clampf(th + GS.touch.move.y, -1.0, 1.0)
+		st = clampf(st + GS.touch.move.x, -1.0, 1.0)
 	var fwd := linear_velocity.dot(-global_transform.basis.z)
 	var steer_lim: float = STEER_MAX * clampf(1.0 - absf(fwd) / 20.0, 0.14, 1.0)
 	steering = move_toward(steering, st * steer_lim, delta * 1.9)
