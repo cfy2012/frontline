@@ -27,16 +27,8 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var f := FontFile.new()
-	if f.load_dynamic_font("C:/Windows/Fonts/msyh.ttc") == OK:
-		font = f
-	else:
-		font = ThemeDB.fallback_font
-	var m := FontFile.new()
-	if m.load_dynamic_font("C:/Windows/Fonts/consola.ttf") == OK:
-		mono = m
-	else:
-		mono = font
+	font = GS.ui_font()
+	mono = GS.mono_font()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
