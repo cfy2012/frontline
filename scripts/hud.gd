@@ -13,6 +13,9 @@ var zh := false
 var prev_kills := 0
 var kill_pop := 0.0
 var pulse := 0.0
+var mm_ready := false
+var mm_c := Vector2.ZERO
+var mm_span := 200.0
 
 
 func _ready() -> void:
@@ -60,6 +63,7 @@ func _draw() -> void:
 	_draw_top(c)
 	if world:
 		_draw_capture(c)
+		_draw_minimap(vp)
 
 	if player.hit_t > 0.0:
 		var a2: float = clampf(player.hit_t / 0.18, 0.0, 1.0)
@@ -278,6 +282,100 @@ func _draw_capture(c: Vector2) -> void:
 			draw_line(Vector2(bxp + bw * k / 4.0, byp), Vector2(bxp + bw * k / 4.0, byp + 8), Color(0, 0, 0, 0.45), 1.0)
 		_txt(Vector2(bxp + bw + 12, byp + 10), "车体 %d%%" % int(ratio * 100.0), 14, hc, false, font)
 		_txt(Vector2(cx, vp2.y - 66), "左摇杆 油门与转向   开火键 车载机枪" if GS.touch != null else "W/S 油门倒车   A/D 转向   Space 手刹   左键 车载机枪", 13, DIM, true, font)
+
+
+func _ensure_mm() -> void:
+	if mm_ready or world == null:
+		return
+	var pts: Array = []
+	for sd in world.sectors:
+		var sp: Vector3 = sd[0]
+		pts.append(Vector2(sp.x, sp.z))
+	pts.append(Vector2(world.ally_spawn.x, world.ally_spawn.z))
+	pts.append(Vector2(world.enemy_spawn.x, world.enemy_spawn.z))
+	for vp in world.map_def.get("vehicles", []):
+		pts.append(Vector2(vp.x, vp.z))
+	if pts.is_empty():
+		return
+	var mn: Vector2 = pts[0]
+	var mx: Vector2 = pts[0]
+	for q in pts:
+		mn.x = minf(mn.x, q.x)
+		mn.y = minf(mn.y, q.y)
+		mx.x = maxf(mx.x, q.x)
+		mx.y = maxf(mx.y, q.y)
+	mm_c = (mn + mx) * 0.5
+	mm_span = maxf(maxf(mx.x - mn.x, mx.y - mn.y) + 30.0, 120.0)
+	mm_ready = true
+
+
+func _mm_pt(wp: Vector3, origin: Vector2, size: float) -> Vector2:
+	return origin + Vector2(size * 0.5, size * 0.5) + (Vector2(wp.x, wp.z) - mm_c) / mm_span * size
+
+
+func _draw_minimap(vp: Vector2) -> void:
+	_ensure_mm()
+	if mm_span <= 0.0:
+		return
+	var size := 198.0
+	var origin := Vector2(40.0, 48.0)
+	var bg := Color(0.02, 0.05, 0.08, 0.62)
+	draw_rect(Rect2(origin, Vector2(size, size)), bg)
+	for i in range(1, 4):
+		var t := float(i) / 4.0 * size
+		draw_line(origin + Vector2(t, 0), origin + Vector2(t, size), Color(1, 1, 1, 0.06), 1.0)
+		draw_line(origin + Vector2(0, t), origin + Vector2(size, t), Color(1, 1, 1, 0.06), 1.0)
+	# 据点
+	for i in range(world.sectors.size()):
+		var sd = world.sectors[i]
+		var sp: Vector3 = sd[0]
+		var rr: float = maxf(float(sd[1]) / mm_span * size, 4.0)
+		var q := _mm_pt(sp, origin, size)
+		var col := Color(0.58, 0.65, 0.72, 0.55)
+		if i < world.captured.size():
+			col = Color(CY.r, CY.g, CY.b, 0.8)
+		elif i == world.sector_i:
+			col = Color(1.0, 0.78, 0.25, 0.95)
+		draw_arc(q, rr, 0.0, TAU, 28, col, 1.6)
+		if i == world.sector_i:
+			draw_circle(q, 2.6, col)
+	# 载具
+	for v in world.vehicles:
+		if is_instance_valid(v) and not v.dead:
+			var mp := _mm_pt(v.global_position, origin, size)
+			draw_rect(Rect2(mp - Vector2(3, 3), Vector2(6, 6)), Color(0.45, 0.95, 0.55, 0.9))
+	# 士兵：友军全显；敌军只显示在玩家附近或当前据点圈内的
+	var ppos: Vector3 = player.global_position
+	var cur_sp: Vector3 = world.sectors[world.sector_i][0] if world.sector_i < world.sectors.size() else Vector3.ZERO
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if not is_instance_valid(s) or s.dead:
+			continue
+		if s.team == 1:
+			var dn: float = Vector2(s.global_position.x - ppos.x, s.global_position.z - ppos.z).length()
+			var dc: float = Vector2(s.global_position.x - cur_sp.x, s.global_position.z - cur_sp.z).length()
+			if dn > 60.0 and (world.sector_i >= world.sectors.size() or dc > world.cap_r + 6.0):
+				continue
+			draw_circle(_mm_pt(s.global_position, origin, size), 2.3, Color(0.96, 0.35, 0.30, 0.92))
+		else:
+			draw_circle(_mm_pt(s.global_position, origin, size), 2.0, Color(0.35, 0.88, 0.98, 0.92))
+	# 玩家箭头
+	var pp := _mm_pt(ppos, origin, size)
+	var dirv := Vector2(-sin(player.yaw), -cos(player.yaw))
+	draw_line(pp, pp + dirv * 9.0, Color(1, 1, 1, 0.95), 2.4)
+	draw_circle(pp, 3.0, Color(1, 1, 1, 0.95))
+	# 标记进攻点
+	if world.ping_active:
+		var mq := _mm_pt(world.ping_pos, origin, size)
+		var pr: float = 4.0 + 2.0 * sin(pulse * 6.0)
+		draw_arc(mq, pr, 0.0, TAU, 18, Color(1.0, 0.62, 0.15, 0.95), 2.0)
+		draw_circle(mq, 2.2, Color(1.0, 0.62, 0.15, 0.95))
+		var pd: float = Vector2(world.ping_pos.x - ppos.x, world.ping_pos.z - ppos.z).length()
+		_txt(Vector2(origin.x + size + 8.0, origin.y + 18.0), "进攻点 %dm" % int(pd), 13, Color(1.0, 0.72, 0.3, 0.95), false, font)
+		_txt(Vector2(origin.x + size + 8.0, origin.y + 36.0), "%d秒" % int(ceil(world.ping_t)), 11, Color(1.0, 0.72, 0.3, 0.7), false, font)
+	draw_rect(Rect2(origin, Vector2(size, size)), Color(CY.r, CY.g, CY.b, 0.45), false, 1.5)
+	var hint := "V / 中键 标记进攻点" if GS.touch == null else "点“标记”下达进攻目标"
+	_txt(Vector2(origin.x, origin.y + size + 16.0), hint, 11, Color(0.58, 0.66, 0.73, 0.85), false, font)
 
 
 func _draw_hurt(c: Vector2) -> void:
