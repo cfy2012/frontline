@@ -84,6 +84,7 @@ func _btn_list() -> Array:
 	out.append({"id": "grenade", "c": Vector2(vp.x - 305.0, vp.y - 432.0), "r": 58.0, "label": "手雷"})
 	out.append({"id": "jump", "c": Vector2(vp.x - 470.0, vp.y - 190.0), "r": 58.0, "label": "跳"})
 	out.append({"id": "interact", "c": Vector2(vp.x - 470.0, vp.y - 350.0), "r": 58.0, "label": "下车" if in_veh else "上车"})
+	out.append({"id": "mark", "c": Vector2(vp.x - 470.0, vp.y - 510.0), "r": 58.0, "label": "标记"})
 	out.append({"id": "pause", "c": Vector2(vp.x - 56.0, 130.0), "r": 40.0, "label": "II"})
 	if in_veh:
 		var keep: Array = []
