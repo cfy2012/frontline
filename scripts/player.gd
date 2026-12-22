@@ -489,12 +489,18 @@ func ping_marker() -> void:
 
 func toggle_vehicle() -> void:
 	if in_vehicle != null:
+		var cur = in_vehicle
+		if is_instance_valid(cur) and cur.has_method("can_exit") and not cur.can_exit():
+			var w0 = get_tree().current_scene
+			if w0 != null and w0.has_method("feed_msg"):
+				w0.feed_msg("降落到低空后再按 F 下机")
+			return
 		exit_vehicle(false)
 		return
 	if dead:
 		return
 	var best = null
-	var bd := 6.5
+	var bd := 7.5
 	for v in get_tree().get_nodes_in_group("vehicles"):
 		if not is_instance_valid(v) or v.dead or v.driver != null:
 			continue
@@ -502,6 +508,20 @@ func toggle_vehicle() -> void:
 		if d < bd:
 			bd = d
 			best = v
+	for t in get_tree().get_nodes_in_group("tanks"):
+		if not is_instance_valid(t) or t.dead or t.team != team or t.driver != null:
+			continue
+		var d2: float = global_position.distance_to(t.global_position)
+		if d2 < bd - 0.5:
+			bd = d2
+			best = t
+	for p in get_tree().get_nodes_in_group("planes"):
+		if not is_instance_valid(p) or p.dead or p.team != team or p.driver != null or not p.parked:
+			continue
+		var d3: float = global_position.distance_to(p.global_position)
+		if d3 < bd + 2.0:
+			bd = d3
+			best = p
 	if best != null:
 		enter_vehicle(best)
 
@@ -515,6 +535,9 @@ func enter_vehicle(v) -> void:
 	aiming = false
 	reload_t = 0.0
 	yaw = v.rotation.y
+	pitch = 0.0
+	if v.has_method("on_enter_driver"):
+		v.on_enter_driver(self)
 
 
 func exit_vehicle(force: bool = false) -> void:
@@ -524,15 +547,28 @@ func exit_vehicle(force: bool = false) -> void:
 	in_vehicle = null
 	if is_instance_valid(v):
 		v.driver = null
-		v.engine_force = 0.0
-		global_position = v.global_position + v.global_transform.basis.x * -2.8 + Vector3(0.0, 0.4, 0.0)
+		if v.get("engine_force") != null:
+			v.set("engine_force", 0.0)
+		if v.has_method("on_exit_driver"):
+			v.on_exit_driver()
+		if v.has_method("is_aircraft") and force and v.global_position.y > 9.0:
+			global_position = v.global_position
+		elif v.has_method("is_tank"):
+			global_position = v.global_position + v.global_transform.basis.x * -3.6 + Vector3(0.0, 0.45, 0.0)
+		elif v.has_method("is_aircraft"):
+			global_position = v.global_position + v.global_transform.basis.x * 5.5 + Vector3(0.0, 0.3, 0.0)
+		else:
+			global_position = v.global_position + v.global_transform.basis.x * -2.8 + Vector3(0.0, 0.4, 0.0)
+	if cam != null:
+		cam.position = Vector3.ZERO
+		cam.rotation = Vector3.ZERO
+		cam.fov = 80.0
 	visible = true
 	if cap_shape != null:
 		cap_shape.set_deferred("disabled", false)
 	velocity = Vector3.ZERO
 	if force:
 		dead = false
-
 
 
 func _process(delta: float) -> void:
@@ -563,17 +599,45 @@ func _process(delta: float) -> void:
 	if in_vehicle != null:
 		if viewmodel:
 			viewmodel.visible = false
+		if not is_instance_valid(in_vehicle):
+			in_vehicle = null
+			return
+		var v = in_vehicle
 		aiming = false
 		if guard_t > 0.0:
 			guard_t -= delta
 		if hurt_t > 0.0:
 			hurt_t -= delta
 		flinch = flinch.lerp(Vector2.ZERO, delta * 6.0)
-		cam.fov = lerp(cam.fov, 82.0, delta * 6.0)
 		rotation.y = yaw + flinch.x
-		head.rotation.x = clamp(pitch + flinch.y, -1.5, 1.5)
-		if is_instance_valid(in_vehicle) and ((touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))):
-			in_vehicle.try_fire(cam.global_position, -cam.global_transform.basis.z, get_rid(), get_tree().current_scene)
+		head.rotation.x = 0.0
+		# 第三人称追尾相机：围绕载具，按准星方向俯仰
+		var dir3 := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+		var anchor: Vector3 = v.global_position + Vector3(0.0, 2.2, 0.0)
+		var dist_back := 10.0
+		var up_h := 3.4
+		var want_fov := 82.0
+		if v.has_method("is_aircraft"):
+			anchor = v.global_position + Vector3(0.0, 1.2, 0.0)
+			dist_back = 16.0
+			up_h = 4.6
+			want_fov = 90.0
+		elif v.has_method("is_tank"):
+			anchor = v.global_position + Vector3(0.0, 2.5, 0.0)
+			dist_back = 12.0
+			up_h = 3.6
+			want_fov = 80.0
+		var cam_pos: Vector3 = anchor - dir3 * dist_back + Vector3(0.0, up_h, 0.0)
+		if cam_pos.y < 0.5:
+			cam_pos.y = 0.5
+		cam.global_transform = Transform3D(Basis.IDENTITY, cam_pos)
+		var look_pt: Vector3 = anchor + dir3 * 40.0
+		if cam_pos.distance_to(look_pt) > 0.2:
+			cam.look_at(look_pt, Vector3.UP)
+		cam.fov = lerp(cam.fov, want_fov, delta * 8.0)
+		if ((touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))):
+			if not v.has_method("is_tank") and not v.has_method("is_aircraft"):
+				v.try_fire(cam.global_position, -cam.global_transform.basis.z, get_rid(), get_tree().current_scene)
 		return
 	if viewmodel:
 		viewmodel.visible = true
