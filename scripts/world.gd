@@ -1,10 +1,12 @@
 extends Node3D
+const TankScript := preload("res://scripts/tank.gd")
+const PlaneScript := preload("res://scripts/plane.gd")
 
-const MAP := 800.0
+const MAP := 1200.0
 const LEVEL := "res://scenes/level.tscn"
 const ENEMY_SPAWN := Vector3(242, 0.05, -132)
 const ALLY_SPAWN := Vector3(176, 0.05, 132)
-const ALLY_MAX := 5
+const ALLY_MAX := 6
 const ENEMY_MAX := 5
 var enemy_cap := ENEMY_MAX
 const CAP_POS := Vector3(241.6, 0, 24.9)
@@ -60,6 +62,10 @@ var _cover_nodes: Array = []
 var _cover_obs: Array = []
 var prev_player_dead := false
 var vehicles: Array = []
+var tanks: Array = []
+var planes: Array = []
+var tank_respawn := [28.0, 28.0]
+var plane_respawn := [36.0, 36.0]
 var veh_respawn_t := 20.0
 var captured: Array = []
 var p_score := 0
@@ -212,6 +218,7 @@ func _ready() -> void:
 	if map_def.get("campus", false):
 		_build_dressing()
 		_build_campus()
+		_build_songnan_outskirts()
 	if map_def.get("gen", "") == "oldtown":
 		_build_oldtown()
 	elif map_def.get("gen", "") == "harbor":
@@ -243,6 +250,10 @@ func _ready() -> void:
 		var p2 := ally_spawn + Vector3(k * 2.6, 0.0, randf_range(-1.2, 1.2))
 		_spawn_soldier(0, p2)
 	_spawn_vehicles()
+	_spawn_tank(0)
+	_spawn_tank(1)
+	_spawn_plane(0)
+	_spawn_plane(1)
 	_spawn_pickup("ammo", ally_spawn + Vector3(4, 0, 2))
 	_spawn_pickup("med", ally_spawn + Vector3(-4, 0, -2))
 	_spawn_pickup("ammo", cap_pos + Vector3(9, 0, 0))
@@ -358,7 +369,7 @@ func _build_ground() -> void:
 	var g: Array = map_def.get("ground", ["Gravel043", 0.05, Color(0.66, 0.63, 0.56)])
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(1000, 1000)
+	pm.size = Vector2(1500, 1500)
 	pm.subdivide_width = 8
 	pm.subdivide_depth = 8
 	mi.mesh = pm
@@ -386,41 +397,41 @@ func _build_ground() -> void:
 	else:
 		var road2 := MeshInstance3D.new()
 		var rm2 := PlaneMesh.new()
-		rm2.size = Vector2(18, 780)
+		rm2.size = Vector2(20, 1240)
 		road2.mesh = rm2
 		road2.material_override = Mats.pbr("Asphalt033", 0.08, Color(0.62, 0.62, 0.63))
 		road2.position = Vector3(0, 0.012, 0)
 		add_child(road2)
 		var dash2 := Mats.flat(Color(0.80, 0.80, 0.76), 0.9)
-		for k in range(30):
+		for k in range(46):
 			var dm2 := MeshInstance3D.new()
 			var db2 := BoxMesh.new()
 			db2.size = Vector3(0.18, 0.012, 3.2)
 			dm2.mesh = db2
 			dm2.material_override = dash2
-			dm2.position = Vector3(0.0, 0.018, -370.0 + k * 26.0)
+			dm2.position = Vector3(0.0, 0.018, -580.0 + k * 26.0)
 			add_child(dm2)
 
 	if map_def.get("gen", "") == "harbor":
 		var water := MeshInstance3D.new()
 		var wm := PlaneMesh.new()
-		wm.size = Vector2(1000, 260)
+		wm.size = Vector2(1700, 320)
 		water.mesh = wm
 		water.material_override = Mats.flat(Color(0.10, 0.22, 0.30), 0.10, 0.4)
-		water.position = Vector3(0, 0.06, -470)
+		water.position = Vector3(0, 0.06, -700)
 		add_child(water)
 		var quay := MeshInstance3D.new()
 		var qb := BoxMesh.new()
-		qb.size = Vector3(1000, 1.4, 3.0)
+		qb.size = Vector3(1500, 1.4, 3.0)
 		quay.mesh = qb
 		quay.material_override = Mats.pbr("Concrete034", 0.5, Color(0.58, 0.58, 0.58))
-		quay.position = Vector3(0, 0.7, -340)
+		quay.position = Vector3(0, 0.7, -540)
 		add_child(quay)
 
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(1000, 1, 1000)
+	bs.size = Vector3(1500, 1, 1500)
 	cs.shape = bs
 	cs.position.y = -0.5
 	body.add_child(cs)
@@ -859,7 +870,7 @@ func _build_dressing() -> void:
 
 
 func _spot_free(x: float, z: float, margin := 1.5) -> bool:
-	if absf(x) > 388.0 or absf(z) > 388.0:
+	if absf(x) > 582.0 or absf(z) > 582.0:
 		return false
 	var p := Vector2(x, z)
 	for r in obstacles:
@@ -1809,7 +1820,7 @@ func _build_skyline() -> void:
 		var dd := randf_range(26.0, 46.0)
 		var sx := cos(a) * r
 		var sz := sin(a) * r
-		if sx > 95.0 and sx < 475.0 and sz > -170.0 and sz < 170.0:
+		if sx > 140.0 and sx < 390.0 and sz > -560.0 and sz < 560.0:
 			continue
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -1940,8 +1951,8 @@ func _apply_sector(idx: int) -> void:
 		dir = Vector2(0, 1)
 	dir = dir.normalized()
 	var rally := Vector3(cap_pos.x + dir.x * 36.0, 0.2, cap_pos.z + dir.y * 36.0)
-	rally.x = clampf(rally.x, -385.0, 385.0)
-	rally.z = clampf(rally.z, -385.0, 385.0)
+	rally.x = clampf(rally.x, -585.0, 585.0)
+	rally.z = clampf(rally.z, -585.0, 585.0)
 	if player != null:
 		player.spawn_point = rally
 	front_point = rally
@@ -1955,6 +1966,14 @@ func _apply_sector(idx: int) -> void:
 		if is_instance_valid(v) and v.ai_on:
 			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
 			v.ai_has_obj = true
+	for tk in tanks:
+		if is_instance_valid(tk) and not tk.dead:
+			tk.objective = obj if tk.team == 0 else Vector3(cap_pos.x, 0.0, cap_pos.z)
+			tk.has_obj = true
+			tk.repath_t = 0.0
+	for pl in planes:
+		if is_instance_valid(pl) and not pl.dead:
+			pl.obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
 
 
 func ping_from_player() -> void:
@@ -1978,7 +1997,7 @@ func ping_from_player() -> void:
 		var fwd: Vector3 = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
 		p = player.global_position + fwd * 60.0
 	p.y = 0.0
-	if absf(p.x) > 385.0 or absf(p.z) > 385.0:
+	if absf(p.x) > 585.0 or absf(p.z) > 585.0:
 		feed_msg("标记点超出地图范围")
 		return
 	set_ping(p)
@@ -2000,6 +2019,14 @@ func set_ping(p: Vector3) -> void:
 			v.ai_obj = obj
 			v.ai_has_obj = true
 			v.ai_repath_t = 0.0
+	for tk in tanks:
+		if is_instance_valid(tk) and not tk.dead and tk.team == 0:
+			tk.objective = obj
+			tk.has_obj = true
+			tk.repath_t = 0.0
+	for pl in planes:
+		if is_instance_valid(pl) and not pl.dead and pl.team == 0:
+			pl.obj = obj
 	_place_ping_beacon(obj)
 	feed_msg("已标记进攻点  友军前往")
 
@@ -2023,6 +2050,13 @@ func clear_ping(silent := false) -> void:
 			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
 			v.ai_has_obj = true
 			v.ai_repath_t = 0.0
+	for tk in tanks:
+		if is_instance_valid(tk) and not tk.dead and tk.team == 0:
+			tk.objective = Vector3(cap_pos.x, 0.0, cap_pos.z)
+			tk.repath_t = 0.0
+	for pl in planes:
+		if is_instance_valid(pl) and not pl.dead and pl.team == 0:
+			pl.obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
 
 
 func _place_ping_beacon(p: Vector3) -> void:
@@ -2107,8 +2141,8 @@ func _enemy_base() -> Vector3:
 			dd = Vector2(0, -1)
 		dd = dd.normalized()
 		base = Vector3(ally_spawn.x + dd.x * 70.0, 0.05, ally_spawn.z + dd.y * 70.0)
-	base.x = clampf(base.x, -385.0, 385.0)
-	base.z = clampf(base.z, -385.0, 385.0)
+	base.x = clampf(base.x, -585.0, 585.0)
+	base.z = clampf(base.z, -585.0, 585.0)
 	return _nav_free_pos(base)
 
 
@@ -2118,8 +2152,8 @@ func _ally_base() -> Vector3:
 		d = Vector2(0, 1)
 	d = d.normalized()
 	var base := Vector3(cap_pos.x + d.x * 50.0, 0.05, cap_pos.z + d.y * 50.0)
-	base.x = clampf(base.x, -385.0, 385.0)
-	base.z = clampf(base.z, -385.0, 385.0)
+	base.x = clampf(base.x, -585.0, 585.0)
+	base.z = clampf(base.z, -585.0, 585.0)
 	return _nav_free_pos(base)
 
 
@@ -2307,9 +2341,9 @@ func _process(delta: float) -> void:
 	var theirs := _count_in_zone(1)
 
 	if ours > theirs:
-		cap_prog = minf(1.0, cap_prog + delta * 0.095 * (1.0 + 0.35 * float(mini(ours - theirs - 1, 3))))
+		cap_prog = minf(1.0, cap_prog + delta * 0.072 * (1.0 + 0.35 * float(mini(ours - theirs - 1, 3))))
 	elif theirs > ours:
-		cap_prog = maxf(-1.0, cap_prog - delta * 0.11 * (1.0 + 0.25 * float(mini(theirs - ours - 1, 3))))
+		cap_prog = maxf(-1.0, cap_prog - delta * 0.086 * (1.0 + 0.15 * float(mini(theirs - ours - 1, 3))))
 
 	if cap_prog >= 1.0 and cap_team != 1:
 		cap_team = 1
@@ -2360,7 +2394,7 @@ func _process(delta: float) -> void:
 
 	airdrop_t -= delta
 	if airdrop_t <= 0.0:
-		airdrop_t = 90.0
+		airdrop_t = 75.0
 		var ap := cap_pos + Vector3(randf_range(-20, 20), 0.0, randf_range(-20, 20))
 		_spawn_pickup("airdrop", ap, 50.0)
 		feed_msg("空投补给已投放，注意伞降位置")
@@ -2377,6 +2411,62 @@ func _process(delta: float) -> void:
 			if alive == 0:
 				_spawn_vehicles()
 
+	# 坦克 / 飞机阵亡后补充
+	for tk in [0, 1]:
+		var has_t := false
+		for t in tanks:
+			if is_instance_valid(t) and not t.dead and t.team == tk:
+				has_t = true
+				break
+		if has_t:
+			tank_respawn[tk] = 28.0
+		else:
+			tank_respawn[tk] = float(tank_respawn[tk]) - delta
+			if float(tank_respawn[tk]) <= 0.0:
+				_spawn_tank(tk)
+				tank_respawn[tk] = 28.0
+		var has_p := false
+		for pl in planes:
+			if is_instance_valid(pl) and not pl.dead and pl.team == tk:
+				has_p = true
+				break
+		if has_p:
+			plane_respawn[tk] = 36.0
+		else:
+			plane_respawn[tk] = float(plane_respawn[tk]) - delta
+			if float(plane_respawn[tk]) <= 0.0:
+				_spawn_plane(tk)
+				plane_respawn[tk] = 36.0
+
+
+func _spawn_tank(p_team: int) -> void:
+	var base: Vector3 = ally_spawn if p_team == 0 else enemy_spawn
+	var off := Vector3(0.0, 0.0, 12.0) if p_team == 0 else Vector3(0.0, 0.0, -12.0)
+	var p: Vector3 = _nav_free_pos(Vector3(base.x, 0.0, base.z) + off)
+	var t = TankScript.new()
+	t.team = p_team
+	t.world = self
+	t.objective = Vector3(ping_pos.x, 0.0, ping_pos.z) if (p_team == 0 and ping_active) else Vector3(cap_pos.x, 0.0, cap_pos.z)
+	t.has_obj = true
+	add_child(t)
+	t.global_position = Vector3(p.x, 0.0, p.z)
+	t.rotation.y = 0.0 if p_team == 0 else PI
+	tanks.append(t)
+	feed_msg("我方坦克就位" if p_team == 0 else "敌方坦克出动")
+
+
+func _spawn_plane(p_team: int) -> void:
+	var b: Vector3 = ally_spawn if p_team == 0 else enemy_spawn
+	var pl = PlaneScript.new()
+	pl.team = p_team
+	pl.world = self
+	pl.obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if (p_team == 0 and ping_active) else Vector3(cap_pos.x, 0.0, cap_pos.z)
+	add_child(pl)
+	pl.global_position = Vector3(b.x - 90.0 if p_team == 0 else b.x + 90.0, 50.0, b.z)
+	pl.alt = 50.0
+	pl.attack_cd = 6.0 if p_team == 0 else 4.5
+	planes.append(pl)
+	feed_msg("我方战机升空" if p_team == 0 else "敌方战机来袭")
 
 
 func _spawn_vehicles() -> void:
@@ -2536,36 +2626,36 @@ func _build_oldtown() -> void:
 	rng.seed = 20261
 	var idx := 100
 	var cols := [Color(0.42, 0.38, 0.34), Color(0.46, 0.41, 0.36), Color(0.38, 0.36, 0.34), Color(0.48, 0.42, 0.35), Color(0.36, 0.34, 0.32)]
-	for gx in range(-5, 6):
-		for gz in range(-5, 6):
-			var x: float = gx * 62.0
-			var z: float = gz * 62.0
-			if absf(x) < 16.0 or absf(z) > 420.0 or absf(x) > 420.0:
+	for gx in range(-7, 8):
+		for gz in range(-7, 8):
+			var x: float = gx * 80.0
+			var z: float = gz * 80.0
+			if absf(x) < 18.0 or absf(z) > 565.0 or absf(x) > 565.0:
 				continue
-			if _sector_near(x, z, 26.0):
+			if _sector_near(x, z, 34.0):
 				continue
-			if Vector2(x - ally_spawn.x, z - ally_spawn.z).length() < 30.0 or Vector2(x - enemy_spawn.x, z - enemy_spawn.z).length() < 30.0:
+			if Vector2(x - ally_spawn.x, z - ally_spawn.z).length() < 36.0 or Vector2(x - enemy_spawn.x, z - enemy_spawn.z).length() < 36.0:
 				continue
-			if rng.randf() < 0.16:
+			if rng.randf() < 0.14:
 				continue
-			var w: float = rng.randf_range(30.0, 44.0)
-			var d: float = rng.randf_range(30.0, 44.0)
+			var w: float = rng.randf_range(38.0, 54.0)
+			var d: float = rng.randf_range(38.0, 54.0)
 			var h: float = rng.randf_range(12.0, 30.0)
 			var b: Array = [x, z, w, d, h, cols[rng.randi() % cols.size()]]
-			if rng.randf() < 0.12:
-				b[4] = rng.randf_range(44.0, 70.0)
+			if rng.randf() < 0.14:
+				b[4] = rng.randf_range(46.0, 78.0)
 				b.append("tower")
 			_add_block(b, idx)
 			idx += 1
 	var sand_col := Color(0.50, 0.44, 0.32)
-	for k in range(8):
-		var zz: float = -280.0 + k * 78.0
-		if _sector_near(0.0, zz, 14.0):
+	for k in range(12):
+		var zz: float = -480.0 + k * 88.0
+		if _sector_near(0.0, zz, 16.0):
 			continue
-		var sx: float = 8.0 if k % 2 == 0 else -8.0
-		_add_block([sx, zz, 7.0, 1.6, 1.5, sand_col], idx)
+		var sx: float = 9.0 if k % 2 == 0 else -9.0
+		_add_block([sx, zz, 8.0, 1.7, 1.5, sand_col], idx)
 		idx += 1
-		_add_prop("concrete_road_barrier", Vector3(-sx * 0.4, 0.0, zz + 26.0), 90.0 if k % 2 == 0 else 0.0)
+		_add_prop("concrete_road_barrier", Vector3(-sx * 0.4, 0.0, zz + 30.0), 90.0 if k % 2 == 0 else 0.0)
 
 
 func _build_harbor() -> void:
@@ -2573,35 +2663,83 @@ func _build_harbor() -> void:
 	rng.seed = 77123
 	var idx := 200
 	var wh := [
-		[-110.0, 200.0, 70.0, 34.0, 17.0], [110.0, 200.0, 70.0, 34.0, 17.0],
-		[-120.0, 40.0, 78.0, 36.0, 19.0], [120.0, 40.0, 78.0, 36.0, 19.0],
-		[-120.0, -120.0, 80.0, 36.0, 18.0], [120.0, -120.0, 80.0, 36.0, 18.0],
-		[-110.0, -250.0, 60.0, 28.0, 15.0], [110.0, -250.0, 60.0, 28.0, 15.0],
+		[-150.0, 430.0, 84.0, 40.0, 17.0], [150.0, 430.0, 84.0, 40.0, 17.0],
+		[-160.0, 270.0, 88.0, 40.0, 19.0], [160.0, 270.0, 88.0, 40.0, 19.0],
+		[-150.0, 100.0, 84.0, 40.0, 18.0], [150.0, 100.0, 84.0, 40.0, 18.0],
+		[-160.0, -70.0, 88.0, 40.0, 19.0], [160.0, -70.0, 88.0, 40.0, 19.0],
+		[-150.0, -250.0, 84.0, 40.0, 16.0], [150.0, -250.0, 84.0, 40.0, 16.0],
+		[-135.0, -420.0, 70.0, 34.0, 15.0], [135.0, -420.0, 70.0, 34.0, 15.0],
 	]
 	for w in wh:
 		_add_block([w[0], w[1], w[2], w[3], w[4], Color(0.44, 0.47, 0.50)], idx)
 		idx += 1
 	var cols := [Color(0.62, 0.20, 0.16), Color(0.16, 0.34, 0.58), Color(0.18, 0.46, 0.30), Color(0.72, 0.48, 0.14)]
 	for side in [-1.0, 1.0]:
-		for row in range(9):
-			var zz: float = -290.0 + row * 70.0
+		for row in range(15):
+			var zz: float = -500.0 + row * 72.0
 			for c in range(2):
-				var x: float = side * (22.0 + c * 6.0 + rng.randf_range(-0.6, 0.6))
-				if _sector_near(x, zz, 18.0):
+				var x: float = side * (24.0 + c * 7.0 + rng.randf_range(-0.6, 0.6))
+				if _sector_near(x, zz, 20.0):
 					continue
-				if Vector2(x - ally_spawn.x, zz - ally_spawn.z).length() < 16.0 or Vector2(x - enemy_spawn.x, zz - enemy_spawn.z).length() < 16.0:
+				if Vector2(x - ally_spawn.x, zz - ally_spawn.z).length() < 18.0 or Vector2(x - enemy_spawn.x, zz - enemy_spawn.z).length() < 18.0:
 					continue
 				var col: Color = cols[rng.randi() % 4]
 				var stack: int = 1 + (rng.randi() % 2)
-				_add_block([x, zz, 12.0, 2.8, 2.8 * float(stack), col], idx)
+				_add_block([x, zz, 13.0, 3.0, 3.0 * float(stack), col], idx)
 				idx += 1
 	var sand_col := Color(0.50, 0.44, 0.32)
-	for k in range(6):
-		var zz2: float = -240.0 + k * 96.0
-		if _sector_near(0.0, zz2, 16.0):
+	for k in range(9):
+		var zz2: float = -460.0 + k * 118.0
+		if _sector_near(0.0, zz2, 17.0):
 			continue
-		_add_block([-6.0 if k % 2 == 0 else 6.0, zz2, 8.0, 1.6, 1.5, sand_col], idx)
+		_add_block([-7.0 if k % 2 == 0 else 7.0, zz2, 9.0, 1.7, 1.5, sand_col], idx)
 		idx += 1
+
+
+func _build_songnan_outskirts() -> void:
+	# 校园南北两侧延伸街区：把战场从 268 米拉长到约 910 米
+	var road_mat := Mats.pbr("Asphalt033", 0.08, Color(0.85, 0.85, 0.86))
+	_flat_strip(Vector3(241.6, 0.012, 286.0), Vector3(16.0, 0.02, 340.0), road_mat)
+	_flat_strip(Vector3(241.6, 0.012, -310.0), Vector3(16.0, 0.02, 390.0), road_mat)
+	var dash := Mats.flat(Color(0.88, 0.88, 0.84), 0.95)
+	for k in range(22):
+		_flat_strip(Vector3(241.6, 0.024, 130.0 + k * 15.0), Vector3(0.18, 0.012, 3.0), dash)
+		_flat_strip(Vector3(241.6, 0.024, -128.0 - k * 15.0), Vector3(0.18, 0.012, 3.0), dash)
+	var cols := [Color(0.44, 0.40, 0.36), Color(0.42, 0.39, 0.35), Color(0.47, 0.43, 0.38), Color(0.38, 0.36, 0.34)]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90417
+	var idx := 900
+	var spots := [
+		[176.0, 394.0], [308.0, 386.0], [176.0, 300.0], [308.0, 292.0],
+		[172.0, 218.0], [312.0, 212.0],
+		[174.0, -240.0], [310.0, -244.0], [174.0, -332.0], [310.0, -336.0],
+		[170.0, -434.0], [314.0, -438.0],
+	]
+	for sp in spots:
+		var x: float = sp[0]
+		var z: float = sp[1]
+		if _sector_near(x, z, 30.0):
+			continue
+		if Vector2(x - ally_spawn.x, z - ally_spawn.z).length() < 34.0 or Vector2(x - enemy_spawn.x, z - enemy_spawn.z).length() < 34.0:
+			continue
+		var w: float = rng.randf_range(34.0, 48.0)
+		var d: float = rng.randf_range(30.0, 44.0)
+		var h: float = rng.randf_range(10.0, 26.0)
+		_add_block([x, z, w, d, h, cols[rng.randi() % cols.size()]], idx)
+		idx += 1
+	# 行道树
+	for k in range(14):
+		var zz: float = 168.0 + k * 17.0
+		if not _sector_near(256.0, zz, 14.0):
+			_tree(Vector3(256.0, 0.0, zz))
+		if not _sector_near(227.0, zz, 14.0):
+			_tree(Vector3(227.0, 0.0, zz))
+	for k in range(18):
+		var zz2: float = -146.0 - k * 18.0
+		if not _sector_near(256.0, zz2, 14.0):
+			_tree(Vector3(256.0, 0.0, zz2))
+		if not _sector_near(227.0, zz2, 14.0):
+			_tree(Vector3(227.0, 0.0, zz2))
 
 
 func _paint_zone() -> void:
