@@ -5,13 +5,16 @@ const MAX_HP := 600.0
 const SPEED := 4.4
 const SHELL_CD := 2.7
 const SHELL_CD_ENEMY := 3.3
+const SHELL_CD_PLAYER := 2.8
 const SHELL_RANGE := 88.0
 const SHELL_R := 6.2
+const MG_CD := 0.085
 
 var hp := MAX_HP
 var dead := false
 var team := 0
 var world
+var driver = null
 var objective := Vector3.ZERO
 var has_obj := false
 var path: Array = []
@@ -28,6 +31,10 @@ var muzzle_light: OmniLight3D
 var flash_t := 0.0
 var shell_cd := SHELL_CD
 var last_hitter = null
+# 玩家驾驶
+var drive_spd := 0.0
+var shell_t := 0.0
+var mg_t := 0.0
 
 
 func _ready() -> void:
@@ -42,6 +49,23 @@ func _ready() -> void:
 	cs.position = Vector3(0, 1.05, 0)
 	add_child(cs)
 	_build_visual()
+
+
+func is_tank() -> bool:
+	return true
+
+
+func on_enter_driver(_d) -> void:
+	drive_spd = 0.0
+	shell_t = 0.6
+	mg_t = 0.0
+	target = null
+
+
+func on_exit_driver() -> void:
+	drive_spd = 0.0
+	repath_t = 0.0
+	target = null
 
 
 func _build_visual() -> void:
@@ -121,10 +145,153 @@ func _physics_process(delta: float) -> void:
 		flash_t -= delta
 		if muzzle_light != null:
 			muzzle_light.light_energy = maxf(flash_t * 40.0, 0.0)
+	if driver != null and is_instance_valid(driver):
+		_pilot(delta)
+		return
 	_move(delta)
 	_combat(delta)
 
 
+# ---------------- 玩家驾驶 ----------------
+func _pilot(delta: float) -> void:
+	var drv = driver
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	var th := 0.0
+	var st := 0.0
+	if touch_on:
+		th = GS.touch.move.y
+		st = GS.touch.move.x
+	else:
+		if Input.is_physical_key_pressed(KEY_W):
+			th += 1.0
+		if Input.is_physical_key_pressed(KEY_S):
+			th -= 1.0
+		if Input.is_physical_key_pressed(KEY_A):
+			st -= 1.0
+		if Input.is_physical_key_pressed(KEY_D):
+			st += 1.0
+	var target_spd: float = th * 6.5 if th > 0.0 else th * 3.4
+	drive_spd = move_toward(drive_spd, target_spd, delta * (4.5 if absf(th) > 0.05 else 6.5))
+	if (not touch_on and Input.is_physical_key_pressed(KEY_SPACE)) or (touch_on and GS.touch.is_held("jump")):
+		drive_spd = move_toward(drive_spd, 0.0, delta * 20.0)
+	if absf(drive_spd) > 0.05:
+		var turn_rate: float = 0.85 * clampf(1.0 - absf(drive_spd) / 14.0, 0.35, 1.0)
+		rotation.y += st * turn_rate * delta * (1.0 if drive_spd > 0.0 else -1.0)
+		var fwd := Vector3(-sin(rotation.y), 0.0, -cos(rotation.y))
+		var step: Vector3 = fwd * drive_spd * delta
+		if _pilot_can_move(step):
+			global_position += step
+			_pilot_crush()
+		else:
+			drive_spd = 0.0
+	global_position.y = 0.0
+	if turret != null:
+		var want: float = wrapf(drv.yaw - rotation.y, -PI, PI)
+		turret.rotation.y = lerp_angle(turret.rotation.y, want, clampf(delta * 9.0, 0.0, 1.0))
+	# 主炮
+	shell_t -= delta
+	var fire_held: bool = (touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	if fire_held and shell_t <= 0.0:
+		shell_t = SHELL_CD_PLAYER
+		_pilot_main(drv)
+	# 同轴机枪
+	mg_t -= delta
+	var mg_held: bool = (touch_on and GS.touch.is_held("ads")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+	if mg_held and mg_t <= 0.0:
+		mg_t = MG_CD
+		_pilot_mg(drv)
+
+
+func _aim_dir(yaw_v: float, pitch_v: float) -> Vector3:
+	return Vector3(-sin(yaw_v) * cos(pitch_v), sin(pitch_v), -cos(yaw_v) * cos(pitch_v)).normalized()
+
+
+func _pilot_can_move(step: Vector3) -> bool:
+	var want: Vector3 = Vector3(global_position.x + step.x, 0.0, global_position.z + step.z)
+	if absf(want.x) > 576.0 or absf(want.z) > 576.0:
+		return false
+	var dirv: Vector3 = step.normalized()
+	var from: Vector3 = global_position + Vector3(0.0, 1.2, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(from, from + dirv * (step.length() + 3.0))
+	q.exclude = [get_rid()]
+	if driver is Player:
+		q.exclude.append(driver.get_rid())
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return true
+	var col = hit.get("collider")
+	if col != null and col.is_in_group("soldiers"):
+		return true
+	return false
+
+
+func _pilot_crush() -> void:
+	var inv: Transform3D = global_transform.affine_inverse()
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if not is_instance_valid(s) or s.dead or s.team == team:
+			continue
+		var lp: Vector3 = inv * s.global_position
+		if absf(lp.x) < 1.8 and absf(lp.z) < 3.5 and lp.y > -1.5 and lp.y < 2.8:
+			var was_dead: bool = s.dead
+			s.take_damage(320.0, driver)
+			if not was_dead and s.dead and world != null:
+				world.add_score(50)
+				world.feed_msg("坦克碾压  +50")
+
+
+func _pilot_main(drv) -> void:
+	var dir3: Vector3 = _aim_dir(drv.yaw, clampf(drv.pitch, -0.6, 0.6))
+	var mp: Vector3 = muzzle.global_position
+	flash_t = 0.14
+	var q := PhysicsRayQueryParameters3D.create(mp, mp + dir3 * 260.0)
+	q.exclude = [get_rid()]
+	if drv is Node3D:
+		q.exclude.append(drv.get_rid())
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var tp: Vector3
+	if not hit.is_empty():
+		tp = hit.get("position")
+		var col = hit.get("collider")
+		if col != null and col != self and col.has_method("take_damage"):
+			var friendly: bool = col.get("team") == team
+			if not friendly:
+				col.take_damage(200.0, drv)
+	else:
+		tp = mp + dir3 * 130.0
+	if world != null:
+		world.spawn_tracer(mp, tp)
+	_blast(tp)
+	_splash(tp, dir3, drv)
+
+
+func _pilot_mg(drv) -> void:
+	var dir3: Vector3 = _aim_dir(drv.yaw, clampf(drv.pitch, -0.5, 0.5))
+	var mp: Vector3 = muzzle.global_position + Vector3(0.0, -0.25, 0.0)
+	var spread := 0.012
+	var d: Vector3 = (dir3 + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
+	flash_t = maxf(flash_t, 0.035)
+	var q := PhysicsRayQueryParameters3D.create(mp, mp + d * 240.0)
+	q.exclude = [get_rid()]
+	if drv is Node3D:
+		q.exclude.append(drv.get_rid())
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var endp: Vector3 = mp + d * 180.0
+	if not hit.is_empty():
+		endp = hit.get("position")
+		var col = hit.get("collider")
+		if col != null and col != self and col.has_method("take_damage"):
+			var friendly: bool = col.get("team") == team
+			if not friendly:
+				col.take_damage(18.0, drv, d)
+	if world != null:
+		world.spawn_tracer(mp, endp)
+
+
+# ---------------- AI ----------------
 func _move(delta: float) -> void:
 	if not has_obj or world == null or world.nav == null:
 		return
@@ -200,6 +367,8 @@ func _pick_target():
 				continue
 			if int(node.get("team")) == team:
 				continue
+			if node.get("driver") != null:
+				continue
 			var d2: float = global_position.distance_to(node.global_position)
 			if d2 < best_d and _los(node):
 				best_d = d2
@@ -239,28 +408,36 @@ func _fire(tp: Vector3) -> void:
 	if world != null:
 		world.spawn_tracer(mp, tp)
 	_blast(tp)
+	_splash(tp, dir, self)
+
+
+func _splash(tp: Vector3, dir: Vector3, killer) -> void:
 	for node in get_tree().get_nodes_in_group("soldiers"):
 		var s = node
 		if not is_instance_valid(s) or s.dead or s.team == team:
 			continue
 		var d: float = s.global_position.distance_to(tp)
 		if d < SHELL_R:
-			s.take_damage(100.0 * (1.0 - d / SHELL_R * 0.55), self, dir)
+			s.take_damage(100.0 * (1.0 - d / SHELL_R * 0.55), killer, dir)
 	for v in get_tree().get_nodes_in_group("vehicles"):
 		if is_instance_valid(v) and not v.dead and int(v.get("team")) != team:
+			if v.get("driver") != null:
+				continue
 			var dv: float = v.global_position.distance_to(tp)
 			if dv < SHELL_R:
-				v.take_damage(140.0 * (1.0 - dv / SHELL_R * 0.5), self)
+				v.take_damage(140.0 * (1.0 - dv / SHELL_R * 0.5), killer)
 	for t in get_tree().get_nodes_in_group("tanks"):
 		if t != self and is_instance_valid(t) and not t.dead and int(t.get("team")) != team:
+			if t.get("driver") != null:
+				continue
 			var dt: float = t.global_position.distance_to(tp)
 			if dt < SHELL_R + 1.5:
-				t.take_damage(160.0 * (1.0 - dt / (SHELL_R + 1.5) * 0.5), self)
+				t.take_damage(160.0 * (1.0 - dt / (SHELL_R + 1.5) * 0.5), killer)
 	var p = get_tree().get_first_node_in_group("player")
 	if p != null and p.team != team and not p.dead and p.in_vehicle == null:
 		var dp: float = p.global_position.distance_to(tp)
 		if dp < SHELL_R:
-			p.take_damage(55.0 * (1.0 - dp / SHELL_R * 0.5), self, dir)
+			p.take_damage(55.0 * (1.0 - dp / SHELL_R * 0.5), killer, dir)
 
 
 func _blast(pos: Vector3) -> void:
@@ -312,6 +489,12 @@ func _explode() -> void:
 	dead = true
 	collision_layer = 0
 	remove_from_group("tanks")
+	if driver != null:
+		var d = driver
+		driver = null
+		if is_instance_valid(d) and d.has_method("exit_vehicle"):
+			d.exit_vehicle(true)
+			d.take_damage(45.0, null)
 	_blast(global_position + Vector3(0, 1.0, 0))
 	if world != null:
 		if team == 1:
@@ -322,9 +505,6 @@ func _explode() -> void:
 				world.feed_msg("敌方坦克被摧毁")
 		else:
 			world.feed_msg("我方坦克被摧毁")
-	for c in get_children():
-		if c is MeshInstance3D:
-			c.visible = false
 	var tw := create_tween()
 	tw.tween_interval(0.15)
 	tw.tween_callback(queue_free)
