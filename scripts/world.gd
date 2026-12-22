@@ -70,6 +70,11 @@ var front_yaw := 0.0
 var deploy_idx := 0
 var pause_layer: CanvasLayer
 var paused_flag := false
+# 标记进攻点：按下后友军与无人载具改去该点，超时或占点后自动取消
+var ping_pos := Vector3.ZERO
+var ping_active := false
+var ping_t := 0.0
+var ping_root: Node3D
 
 const BLOCKS := [
 	[-30.0, -30.0, 18.0, 14.0, 8.0, Color(0.40, 0.38, 0.35)],
@@ -1927,6 +1932,7 @@ func _apply_sector(idx: int) -> void:
 		zone_root.scale = Vector3(cap_r / 8.0, 1.0, cap_r / 8.0)
 	cap_prog = 0.0
 	cap_team = -1
+	clear_ping(true)
 	if ring_mat != null:
 		_paint_zone()
 	var dir := Vector2(ally_spawn.x - cap_pos.x, ally_spawn.z - cap_pos.z)
@@ -1949,6 +1955,112 @@ func _apply_sector(idx: int) -> void:
 		if is_instance_valid(v) and v.ai_on:
 			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
 			v.ai_has_obj = true
+
+
+func ping_from_player() -> void:
+	if player == null or game_over or GS.edit_mode:
+		return
+	var p := Vector3.ZERO
+	var found := false
+	var cam: Camera3D = player.cam
+	if cam != null and is_instance_valid(cam):
+		var from: Vector3 = cam.global_position
+		var dir: Vector3 = -cam.global_transform.basis.z
+		var q := PhysicsRayQueryParameters3D.create(from, from + dir * 260.0)
+		q.collision_mask = 1
+		if player.in_vehicle != null and is_instance_valid(player.in_vehicle):
+			q.exclude = [player.in_vehicle.get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty():
+			p = hit.get("position")
+			found = true
+	if not found:
+		var fwd: Vector3 = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+		p = player.global_position + fwd * 60.0
+	p.y = 0.0
+	if absf(p.x) > 385.0 or absf(p.z) > 385.0:
+		feed_msg("标记点超出地图范围")
+		return
+	set_ping(p)
+
+
+func set_ping(p: Vector3) -> void:
+	var obj: Vector3 = _nav_free_pos(Vector3(p.x, 0.0, p.z))
+	ping_pos = obj
+	ping_active = true
+	ping_t = 30.0
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if is_instance_valid(s) and not s.dead and s.team == 0:
+			s.set_objective(obj, 7.0)
+	for v in vehicles:
+		if is_instance_valid(v) and not v.dead and v.driver == null:
+			v.ai_on = true
+			v.ai_team = 0
+			v.team = 0
+			v.ai_obj = obj
+			v.ai_has_obj = true
+			v.ai_repath_t = 0.0
+	_place_ping_beacon(obj)
+	feed_msg("已标记进攻点  友军前往")
+
+
+func clear_ping(silent := false) -> void:
+	if not ping_active and not silent:
+		return
+	ping_active = false
+	ping_t = 0.0
+	if ping_root != null and is_instance_valid(ping_root):
+		ping_root.queue_free()
+	ping_root = null
+	if not silent:
+		feed_msg("标记结束  友军回到据点")
+	var obj: Vector3 = _nav_free_pos(cap_pos)
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if is_instance_valid(s) and not s.dead and s.team == 0:
+			s.set_objective(obj, cap_r)
+	for v in vehicles:
+		if is_instance_valid(v) and not v.dead and v.driver == null and v.ai_on:
+			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
+			v.ai_has_obj = true
+			v.ai_repath_t = 0.0
+
+
+func _place_ping_beacon(p: Vector3) -> void:
+	if ping_root != null and is_instance_valid(ping_root):
+		ping_root.queue_free()
+	var n := Node3D.new()
+	add_child(n)
+	n.global_position = Vector3(p.x, 0.0, p.z)
+	var beam := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.28
+	cm.bottom_radius = 0.28
+	cm.height = 26.0
+	beam.mesh = cm
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.albedo_color = Color(1.0, 0.62, 0.15, 0.55)
+	bm.emission_enabled = true
+	bm.emission = Color(1.0, 0.55, 0.1)
+	bm.emission_energy_multiplier = 2.0
+	beam.material_override = bm
+	beam.position = Vector3(0, 13.0, 0)
+	n.add_child(beam)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 3.6
+	tm.outer_radius = 4.0
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.albedo_color = Color(1.0, 0.62, 0.15, 0.85)
+	rm.emission_enabled = true
+	rm.emission = Color(1.0, 0.55, 0.1)
+	ring.material_override = rm
+	ring.position = Vector3(0, 0.25, 0)
+	n.add_child(ring)
+	ping_root = n
 
 
 func _nav_free_pos(p: Vector3) -> Vector3:
@@ -2049,6 +2161,8 @@ func _apply_deploy() -> void:
 func _spawn_soldier(p_team: int, pos: Vector3) -> void:
 	var s := Soldier.new()
 	s.setup(p_team, nav, _nav_free_pos(cap_pos), cap_r)
+	if p_team == 0 and ping_active:
+		s.set_objective(_nav_free_pos(Vector3(ping_pos.x, 0.0, ping_pos.z)), 7.0)
 	add_child(s)
 	s.global_position = _nav_free_pos(pos)
 	# 士兵与载具互不碰撞：避免车把兵顶飞/兵卡在车轮下
@@ -2166,6 +2280,12 @@ func _count_in_zone(p_team: int) -> int:
 func _process(delta: float) -> void:
 	if game_over or GS.edit_mode:
 		return
+	if ping_active:
+		ping_t -= delta
+		if ping_root != null and is_instance_valid(ping_root):
+			ping_root.rotate_y(delta * 1.4)
+		if ping_t <= 0.0:
+			clear_ping()
 	if GS.battle_min > 0.0 and time_left > 0.0:
 		time_left = maxf(0.0, time_left - delta)
 		if time_left <= 0.0:
@@ -2267,13 +2387,12 @@ func _spawn_vehicles() -> void:
 		v.world = self
 		add_child(v)
 		v.global_position = vp
-		if idx == 0:
-			# 头一辆车由我方 AI 驾驶：自己开到据点附近，炮塔自动索敌开火
-			v.ai_on = true
-			v.ai_team = 0
-			v.team = 0
-			v.ai_obj = Vector3(cap_pos.x, 0.0, cap_pos.z)
-			v.ai_has_obj = true
+		# 所有载具在无人驾驶时都由我方 AI 驾驶：自己开到据点附近，炮塔自动索敌开火；玩家上车即接管
+		v.ai_on = true
+		v.ai_team = 0
+		v.team = 0
+		v.ai_obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if ping_active else Vector3(cap_pos.x, 0.0, cap_pos.z)
+		v.ai_has_obj = true
 		for s in get_tree().get_nodes_in_group("soldiers"):
 			if is_instance_valid(s):
 				s.add_collision_exception_with(v)
