@@ -87,10 +87,19 @@ func _btn_list() -> Array:
 	out.append({"id": "mark", "c": Vector2(vp.x - 470.0, vp.y - 510.0), "r": 58.0, "label": "标记"})
 	out.append({"id": "pause", "c": Vector2(vp.x - 56.0, 130.0), "r": 40.0, "label": "II"})
 	if in_veh:
+		var v = player.in_vehicle
+		var is_air: bool = v != null and is_instance_valid(v) and v.has_method("is_aircraft")
+		var is_tk: bool = v != null and is_instance_valid(v) and v.has_method("is_tank")
 		var keep: Array = []
 		for b in out:
 			var bid := String(b["id"])
-			if bid == "fire" or bid == "interact" or bid == "pause":
+			if bid == "fire" or bid == "interact" or bid == "pause" or bid == "mark":
+				keep.append(b)
+			elif bid == "ads" and (is_air or is_tk):
+				b["label"] = "投弹" if is_air else "机枪"
+				keep.append(b)
+			elif bid == "jump" and is_tk:
+				b["label"] = "刹车"
 				keep.append(b)
 		return keep
 	return out
