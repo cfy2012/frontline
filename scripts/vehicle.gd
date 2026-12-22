@@ -213,10 +213,10 @@ func _physics_process(delta: float) -> void:
 			turret.rotation.y = lerp(turret.rotation.y, ydiff, delta * 10.0)
 
 
-# 碾压判定：车轮下/车头前有活人且车速够快就撞死（士兵与车体不做物理碰撞，避免被弹飞）
+# 碾压判定：车身范围/车头前有活人且车速够快就撞死（士兵与车体不做物理碰撞，避免被弹飞）
 func _crush_check() -> void:
 	var spd: float = linear_velocity.length()
-	if spd < 4.0:
+	if spd < 2.2:
 		return
 	var inv: Transform3D = global_transform.affine_inverse()
 	var killer = driver if driver != null else self
@@ -228,14 +228,17 @@ func _crush_check() -> void:
 		if team >= 0 and s.team == team:
 			continue
 		var lp: Vector3 = inv * s.global_position
-		if absf(lp.x) < 1.35 and absf(lp.z) < 2.65 and lp.y > -0.6 and lp.y < 2.2:
-			if driver != null and world != null:
-				world.feed_msg("载具碾压")
-			s.take_damage(160.0 + spd * 6.0, killer, dirv)
+		if absf(lp.x) < 1.6 and absf(lp.z) < 3.15 and lp.y > -1.5 and lp.y < 2.8:
+			if world != null:
+				world.feed_msg("载具碾压" if driver != null else "我方载具碾压敌方")
+			var was_dead: bool = s.dead
+			s.take_damage(260.0 + spd * 14.0, killer, dirv)
+			if not was_dead and s.dead and driver != null and world != null:
+				world.add_score(50)
 	var p = get_tree().get_first_node_in_group("player")
 	if p != null and not p.dead and p != driver and p.in_vehicle != self and p.team != team:
 		var lp2: Vector3 = inv * p.global_position
-		if absf(lp2.x) < 1.35 and absf(lp2.z) < 2.65 and lp2.y > -0.6 and lp2.y < 2.2:
+		if absf(lp2.x) < 1.6 and absf(lp2.z) < 3.15 and lp2.y > -1.5 and lp2.y < 2.8:
 			p.take_damage(45.0, killer, dirv)
 
 
