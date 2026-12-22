@@ -344,6 +344,20 @@ func _draw_minimap(vp: Vector2) -> void:
 		if is_instance_valid(v) and not v.dead:
 			var mp := _mm_pt(v.global_position, origin, size)
 			draw_rect(Rect2(mp - Vector2(3, 3), Vector2(6, 6)), Color(0.45, 0.95, 0.55, 0.9))
+	# 坦克
+	for tk in world.tanks:
+		if is_instance_valid(tk) and not tk.dead:
+			var tp := _mm_pt(tk.global_position, origin, size)
+			var tc := Color(0.42, 0.95, 0.62, 0.95) if tk.team == 0 else Color(0.96, 0.36, 0.30, 0.95)
+			draw_rect(Rect2(tp - Vector2(4.5, 4.5), Vector2(9, 9)), Color(0.02, 0.05, 0.08, 0.85))
+			draw_rect(Rect2(tp - Vector2(4.5, 4.5), Vector2(9, 9)), tc, false, 1.8)
+			draw_line(tp - Vector2(3, 0), tp + Vector2(3, 0), tc, 1.6)
+	# 飞机
+	for pl in world.planes:
+		if is_instance_valid(pl) and not pl.dead:
+			var pq := _mm_pt(pl.global_position, origin, size)
+			var pc := Color(0.50, 0.95, 1.0, 0.95) if pl.team == 0 else Color(1.0, 0.48, 0.36, 0.95)
+			draw_polyline(PackedVector2Array([pq + Vector2(0, -5), pq + Vector2(4.5, 3.5), pq + Vector2(0, 1.5), pq + Vector2(-4.5, 3.5), pq + Vector2(0, -5)]), pc, 1.6)
 	# 士兵：友军全显；敌军只显示在玩家附近或当前据点圈内的
 	var ppos: Vector3 = player.global_position
 	var cur_sp: Vector3 = world.sectors[world.sector_i][0] if world.sector_i < world.sectors.size() else Vector3.ZERO
