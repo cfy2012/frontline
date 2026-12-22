@@ -35,6 +35,10 @@ var ai_pi := 0
 var ai_repath_t := 0.0
 var ai_last_obj := Vector3(99999, 0, 0)
 var ai_hop_t := 0.0
+var home_pos := Vector3.ZERO
+var stuck_t := 0.0
+var last_chk_pos := Vector3.ZERO
+var recover_n := 0
 
 
 func _ready() -> void:
@@ -153,6 +157,7 @@ func _physics_process(delta: float) -> void:
 		engine_force = 0.0
 		brake = 20.0
 		return
+	_track_stuck(delta)
 	_crush_check()
 	if driver == null:
 		if ai_on:
@@ -416,6 +421,75 @@ func _ai_drive(delta: float) -> void:
 	else:
 		engine_force = 0.0
 		brake = 8.0
+
+
+# 卡死检测：AI 想走却走不动 / 玩家踩油门不动 / 掉出地图 → 召回出发点，多次卡死直接销毁等待重生
+func _track_stuck(delta: float) -> void:
+	if world == null:
+		return
+	if global_position.y < -2.5:
+		_recover_or_scrap()
+		return
+	var busy := false
+	if driver == null:
+		if ai_on and ai_has_obj and ai_obj.distance_to(global_position) > 12.0:
+			busy = true
+	elif driver is Player:
+		var pushing := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_S)
+		if GS.touch != null and is_instance_valid(GS.touch):
+			pushing = pushing or absf(GS.touch.move.y) > 0.4
+		if pushing:
+			busy = true
+	if not busy:
+		stuck_t = 0.0
+		last_chk_pos = global_position
+		return
+	var moved: float = Vector2(global_position.x - last_chk_pos.x, global_position.z - last_chk_pos.z).length()
+	last_chk_pos = global_position
+	if moved < 0.05 * delta * 6.0:
+		stuck_t += delta
+	else:
+		stuck_t = maxf(0.0, stuck_t - delta * 2.0)
+	if stuck_t > 8.0:
+		stuck_t = 0.0
+		_recover_or_scrap()
+
+
+func _recover_or_scrap() -> void:
+	recover_n += 1
+	if recover_n >= 4:
+		_scrap()
+		return
+	if driver != null:
+		var d = driver
+		if is_instance_valid(d) and d.has_method("exit_vehicle"):
+			d.exit_vehicle(true)
+	global_transform = Transform3D(Basis(Vector3.UP, 0.0), home_pos + Vector3(0.0, 0.8, 0.0))
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	engine_force = 0.0
+	brake = 4.0
+	stuck_t = 0.0
+	last_chk_pos = global_position
+	ai_path.clear()
+	ai_pi = 0
+	ai_repath_t = 0.0
+	ai_stuck_t = 0.0
+	ai_rev_t = 0.0
+	if world != null:
+		world.feed_msg("载具卡死，已召回出发点")
+
+
+func _scrap() -> void:
+	dead = true
+	engine_force = 0.0
+	if driver != null:
+		var d = driver
+		if is_instance_valid(d) and d.has_method("exit_vehicle"):
+			d.exit_vehicle(true)
+	if world != null:
+		world.feed_msg("载具损毁，等待重新部署")
+	queue_free()
 
 
 func _flip_upright() -> void:
