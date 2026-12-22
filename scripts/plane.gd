@@ -6,11 +6,22 @@ const SPEED := 27.0
 const ORBIT_ALT := 50.0
 const ATTACK_ALT := 34.0
 const ATTACK_R := 10.0
+const FLY_MIN := 19.0
+const FLY_MAX := 48.0
 
 var hp := MAX_HP
 var dead := false
 var team := 0
 var world
+var driver = null
+var parked := false
+var bombs := 6
+var fly_speed := 26.0
+var mg_t := 0.0
+var bomb_t := 0.0
+var bomb_prev := false
+var roll_vis := 0.0
+var home_pos := Vector3.ZERO
 var obj := Vector3.ZERO
 var orbit_r := 120.0
 var alt := ORBIT_ALT
@@ -35,6 +46,36 @@ func _ready() -> void:
 	add_child(cs)
 	_build_visual()
 	dir = Vector3(1.0 if team == 0 else -1.0, 0.0, 0.0)
+
+
+func is_aircraft() -> bool:
+	return true
+
+
+func can_exit() -> bool:
+	return parked or global_position.y < 9.0
+
+
+func on_enter_driver(d) -> void:
+	parked = false
+	fly_speed = 24.0
+	mg_t = 0.0
+	bomb_t = 0.0
+	bomb_prev = true
+	roll_vis = 0.0
+	attacking = false
+	if d is Player:
+		d.pitch = 0.12
+		d.yaw = rotation.y
+
+
+func on_exit_driver() -> void:
+	parked = true
+	fly_speed = 0.0
+	global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, 1.15, global_position.z))
+	if body != null:
+		body.rotation.z = 0.0
+	roll_vis = 0.0
 
 
 func _build_visual() -> void:
@@ -99,6 +140,165 @@ func _build_visual() -> void:
 	body.add_child(ex)
 
 
+func _physics_process(delta: float) -> void:
+	if dead:
+		return
+	if world == null:
+		return
+	if driver != null and is_instance_valid(driver):
+		_pilot(delta)
+		return
+	if parked:
+		return
+	_ai_fly(delta)
+
+
+# ---------------- 玩家驾驶 ----------------
+func _pilot(delta: float) -> void:
+	var drv = driver
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	var thr := 0.0
+	var roll_in := 0.0
+	if touch_on:
+		thr = GS.touch.move.y
+		roll_in = GS.touch.move.x
+	else:
+		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_SHIFT):
+			thr += 1.0
+		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_CTRL):
+			thr -= 1.0
+		if Input.is_physical_key_pressed(KEY_D):
+			roll_in += 1.0
+		if Input.is_physical_key_pressed(KEY_A):
+			roll_in -= 1.0
+	fly_speed = clampf(fly_speed + thr * 12.0 * delta, FLY_MIN, FLY_MAX)
+	# A/D 辅助压坡度转向（鼠标仍可自由控制机头）
+	if absf(roll_in) > 0.05:
+		drv.yaw -= roll_in * 1.05 * delta
+		drv.pitch = clampf(drv.pitch + 0.0, -1.15, 0.95)
+	else:
+		drv.pitch = clampf(drv.pitch, -1.15, 0.95)
+	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
+	var np: Vector3 = global_position + fwd * fly_speed * delta
+	# 触地保护：贴地自动拉起
+	if np.y < 1.6:
+		np.y = 1.6
+		if drv.pitch < 0.03:
+			drv.pitch = 0.03
+	# 出界折返
+	var over: bool = absf(np.x) > 570.0 or absf(np.z) > 570.0
+	if over:
+		np.x = clampf(np.x, -570.0, 570.0)
+		np.z = clampf(np.z, -570.0, 570.0)
+		drv.yaw = lerp_angle(drv.yaw, atan2(np.x, np.z), clampf(delta * 2.0, 0.0, 1.0))
+	global_position = np
+	# 机身姿态
+	var look_p: Vector3 = global_position + _aim_dir(drv.yaw, drv.pitch)
+	if look_p.distance_to(global_position) > 0.1:
+		look_at(look_p, Vector3.UP)
+	roll_vis = lerp(roll_vis, -roll_in * 0.55, clampf(delta * 3.0, 0.0, 1.0))
+	if body != null:
+		body.rotation.z = roll_vis
+	# 机炮
+	mg_t -= delta
+	var fire_held: bool = (touch_on and GS.touch.is_held("fire")) or (not touch_on and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	if fire_held and mg_t <= 0.0:
+		mg_t = 0.07
+		_pilot_guns(drv)
+	# 投弹
+	bomb_t -= delta
+	var bomb_held := false
+	if touch_on:
+		bomb_held = GS.touch.is_held("ads")
+		if GS.touch.take_tap("ads") or GS.touch.take_tap("grenade"):
+			bomb_held = true
+	else:
+		bomb_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_SPACE)
+	var bomb_now: bool = bomb_held and not bomb_prev
+	bomb_prev = bomb_held
+	if bomb_now and bomb_t <= 0.0:
+		if bombs > 0:
+			bombs -= 1
+			bomb_t = 1.6
+			_pilot_bomb(drv)
+		elif world != null:
+			world.feed_msg("炸弹已用尽")
+
+func _aim_dir(yaw_v: float, pitch_v: float) -> Vector3:
+	return Vector3(-sin(yaw_v) * cos(pitch_v), sin(pitch_v), -cos(yaw_v) * cos(pitch_v)).normalized()
+
+
+func _pilot_guns(drv) -> void:
+	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
+	var sp := 0.008
+	var d: Vector3 = (fwd + Vector3(randf_range(-sp, sp), randf_range(-sp, sp), randf_range(-sp, sp))).normalized()
+	var origin: Vector3 = global_position + fwd * 3.2 + Vector3(0.0, -0.25, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + d * 280.0)
+	q.exclude = [get_rid(), drv.get_rid() if drv is CollisionObject3D else get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var endp: Vector3 = origin + d * 220.0
+	if not hit.is_empty():
+		endp = hit.get("position")
+		var col = hit.get("collider")
+		if col != null and col != self and col.has_method("take_damage"):
+			if col.get("team") != team:
+				col.take_damage(30.0, drv, d)
+	var right: Vector3 = global_transform.basis.x
+	if world != null:
+		world.spawn_tracer(origin - right * 1.6, endp)
+		world.spawn_tracer(origin + right * 1.6, endp)
+
+
+func _pilot_bomb(drv) -> void:
+	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
+	var tp: Vector3
+	var q := PhysicsRayQueryParameters3D.create(global_position + fwd * 4.0, global_position + fwd * 4.0 + fwd * 280.0)
+	q.exclude = [get_rid(), drv.get_rid() if drv is CollisionObject3D else get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		tp = hit.get("position")
+	elif fwd.y < -0.03:
+		var t: float = clampf((global_position.y - 0.4) / (-fwd.y), 20.0, 190.0)
+		tp = global_position + fwd * t
+	else:
+		var flat: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
+		tp = global_position + flat * 90.0
+	tp.y = 0.0
+	if world != null:
+		world.spawn_tracer(global_position, tp + Vector3(0, 0.6, 0))
+		world.feed_msg("我方战机投弹" if team == 0 else "敌方战机空袭")
+	_blast(tp)
+	_strike_at(tp)
+
+
+func _strike_at(tp: Vector3) -> void:
+	for node in get_tree().get_nodes_in_group("soldiers"):
+		var s = node
+		if not is_instance_valid(s) or s.dead or s.team == team:
+			continue
+		var d: float = s.global_position.distance_to(tp)
+		if d < ATTACK_R:
+			s.take_damage(105.0 * (1.0 - d / ATTACK_R * 0.5), self, Vector3.DOWN)
+	for v in get_tree().get_nodes_in_group("vehicles"):
+		if is_instance_valid(v) and not v.dead and int(v.get("team")) != team:
+			var dv: float = v.global_position.distance_to(tp)
+			if dv < ATTACK_R:
+				v.take_damage(160.0 * (1.0 - dv / ATTACK_R * 0.5), self)
+	for t in get_tree().get_nodes_in_group("tanks"):
+		if is_instance_valid(t) and not t.dead and int(t.get("team")) != team:
+			var dt: float = t.global_position.distance_to(tp)
+			if dt < ATTACK_R + 1.5:
+				t.take_damage(170.0 * (1.0 - dt / (ATTACK_R + 1.5) * 0.5), self)
+	var p = get_tree().get_first_node_in_group("player")
+	if p != null and p.team != team and not p.dead and p.in_vehicle == null:
+		var dp: float = p.global_position.distance_to(tp)
+		if dp < ATTACK_R:
+			p.take_damage(42.0 * (1.0 - dp / ATTACK_R * 0.5), self, Vector3.DOWN)
+
+
+# ---------------- AI ----------------
 func _orbit_dir() -> Vector3:
 	var orbit_sign: float = 1.0 if team == 0 else -1.0
 	var rel: Vector3 = global_position - obj
@@ -113,11 +313,7 @@ func _orbit_dir() -> Vector3:
 	return (tangent + radial * corr * 1.4).normalized()
 
 
-func _physics_process(delta: float) -> void:
-	if dead:
-		return
-	if world == null:
-		return
+func _ai_fly(delta: float) -> void:
 	if obj == Vector3.ZERO:
 		obj = Vector3(world.cap_pos.x, 0.0, world.cap_pos.z)
 	attack_cd -= delta
@@ -152,7 +348,6 @@ func _physics_process(delta: float) -> void:
 	global_position += dir * SPEED * delta
 	global_position.y = ny
 	if global_position.distance_to(obj) > 260.0 and not attacking:
-		# 离目标太远时直接转向回来
 		var back: Vector3 = obj - global_position
 		back.y = 0.0
 		if back.length() > 0.5:
@@ -170,10 +365,11 @@ func _begin_attack() -> void:
 		best_pos = p.global_position
 		found = true
 	elif team == 0:
-		# 我方战机优先猎杀敌方坦克与载具
 		for grp in ["tanks", "vehicles"]:
 			for node in get_tree().get_nodes_in_group(grp):
 				if is_instance_valid(node) and not bool(node.get("dead")) and int(node.get("team")) != team:
+					if node.get("driver") != null:
+						continue
 					var d0: float = node.global_position.distance_to(center)
 					if d0 < best_d:
 						best_d = d0
@@ -212,7 +408,6 @@ func _begin_attack() -> void:
 	has_target = true
 	dropped = false
 	attacking = true
-	# 选完目标后先绕到目标外侧，再俯冲
 	if world != null and randf() < 0.5:
 		var rel: Vector3 = global_position - target_pos
 		rel.y = 0.0
@@ -226,28 +421,7 @@ func _strike() -> void:
 		world.spawn_tracer(global_position, tp + Vector3(0, 0.5, 0))
 		world.feed_msg("我方战机投弹" if team == 0 else "敌方战机空袭")
 	_blast(tp)
-	for node in get_tree().get_nodes_in_group("soldiers"):
-		var s = node
-		if not is_instance_valid(s) or s.dead or s.team == team:
-			continue
-		var d: float = s.global_position.distance_to(tp)
-		if d < ATTACK_R:
-			s.take_damage(105.0 * (1.0 - d / ATTACK_R * 0.5), self, Vector3.DOWN)
-	for v in get_tree().get_nodes_in_group("vehicles"):
-		if is_instance_valid(v) and not v.dead and int(v.get("team")) != team:
-			var dv: float = v.global_position.distance_to(tp)
-			if dv < ATTACK_R:
-				v.take_damage(160.0 * (1.0 - dv / ATTACK_R * 0.5), self)
-	for t in get_tree().get_nodes_in_group("tanks"):
-		if is_instance_valid(t) and not t.dead and int(t.get("team")) != team:
-			var dt: float = t.global_position.distance_to(tp)
-			if dt < ATTACK_R + 1.5:
-				t.take_damage(170.0 * (1.0 - dt / (ATTACK_R + 1.5) * 0.5), self)
-	var p = get_tree().get_first_node_in_group("player")
-	if p != null and p.team != team and not p.dead and p.in_vehicle == null:
-		var dp: float = p.global_position.distance_to(tp)
-		if dp < ATTACK_R:
-			p.take_damage(42.0 * (1.0 - dp / ATTACK_R * 0.5), self, Vector3.DOWN)
+	_strike_at(tp)
 
 
 func _blast(pos: Vector3) -> void:
@@ -299,6 +473,12 @@ func _explode() -> void:
 	dead = true
 	collision_layer = 0
 	remove_from_group("planes")
+	if driver != null:
+		var d = driver
+		driver = null
+		if is_instance_valid(d) and d.has_method("exit_vehicle"):
+			d.exit_vehicle(true)
+			d.take_damage(60.0, null)
 	_blast(global_position)
 	if world != null:
 		if team == 1:
