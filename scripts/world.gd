@@ -66,7 +66,9 @@ var tanks: Array = []
 var planes: Array = []
 var tank_respawn := [28.0, 28.0]
 var plane_respawn := [36.0, 36.0]
-var veh_respawn_t := 20.0
+var veh_respawn_t := 1.0
+var veh_homes: Array = []
+var veh_slot: Array = []
 var captured: Array = []
 var p_score := 0
 var pickups: Array = []
@@ -2399,17 +2401,11 @@ func _process(delta: float) -> void:
 		_spawn_pickup("airdrop", ap, 50.0)
 		feed_msg("空投补给已投放，注意伞降位置")
 
-	# 载具全部被打爆后，隔一段时间在出发点补一辆
-	if not vehicles.is_empty():
-		veh_respawn_t -= delta
-		if veh_respawn_t <= 0.0:
-			veh_respawn_t = 6.0
-			var alive := 0
-			for v in vehicles:
-				if is_instance_valid(v) and not v.dead:
-					alive += 1
-			if alive == 0:
-				_spawn_vehicles()
+	# 载具独立重生：每辆被摧毁或卡死回收后，20 秒在出发点补齐
+	veh_respawn_t -= delta
+	if veh_respawn_t <= 0.0:
+		veh_respawn_t = 1.0
+		_tick_vehicle_respawn()
 
 	# 坦克 / 飞机阵亡后补充
 	for tk in [0, 1]:
@@ -2462,33 +2458,78 @@ func _spawn_plane(p_team: int) -> void:
 	pl.world = self
 	pl.obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if (p_team == 0 and ping_active) else Vector3(cap_pos.x, 0.0, cap_pos.z)
 	add_child(pl)
-	pl.global_position = Vector3(b.x - 90.0 if p_team == 0 else b.x + 90.0, 50.0, b.z)
-	pl.alt = 50.0
-	pl.attack_cd = 6.0 if p_team == 0 else 4.5
+	if p_team == 0:
+		# 我方战机停在基地，玩家靠近按 F 登机起飞
+		pl.parked = true
+		var sp: Vector3 = _nav_free_pos(Vector3(b.x + 17.0, 0.0, b.z + 15.0))
+		pl.global_position = Vector3(sp.x, 1.15, sp.z)
+		pl.rotation.y = 0.0
+		pl.home_pos = pl.global_position
+		pl.bombs = 6
+		feed_msg("我方战机已在基地待命（靠近按 F 登机）")
+	else:
+		pl.global_position = Vector3(b.x + 90.0, 50.0, b.z)
+		pl.alt = 50.0
+		pl.attack_cd = 4.5
+		feed_msg("敌方战机来袭")
 	planes.append(pl)
-	feed_msg("我方战机升空" if p_team == 0 else "敌方战机来袭")
+
+
+func _spawn_one_vehicle(slot: int) -> void:
+	if slot < 0 or slot >= veh_homes.size():
+		return
+	var vp: Vector3 = veh_homes[slot]
+	var v := Vehicle.new()
+	v.world = self
+	add_child(v)
+	var fp: Vector3 = _nav_free_pos(Vector3(vp.x, 0.0, vp.z))
+	v.global_position = Vector3(fp.x, maxf(vp.y, 1.0), fp.z)
+	v.home_pos = v.global_position
+	v.set_meta("slot", slot)
+	# 所有载具在无人驾驶时都由我方 AI 驾驶：自己开到据点附近，炮塔自动索敌开火；玩家上车即接管
+	v.ai_on = true
+	v.ai_team = 0
+	v.team = 0
+	v.ai_obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if ping_active else Vector3(cap_pos.x, 0.0, cap_pos.z)
+	v.ai_has_obj = true
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if is_instance_valid(s):
+			s.add_collision_exception_with(v)
+			v.add_collision_exception_with(s)
+	vehicles.append(v)
 
 
 func _spawn_vehicles() -> void:
 	vehicles.clear()
-	var idx := 0
-	for vp in map_def.get("vehicles", []):
-		var v := Vehicle.new()
-		v.world = self
-		add_child(v)
-		v.global_position = vp
-		# 所有载具在无人驾驶时都由我方 AI 驾驶：自己开到据点附近，炮塔自动索敌开火；玩家上车即接管
-		v.ai_on = true
-		v.ai_team = 0
-		v.team = 0
-		v.ai_obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if ping_active else Vector3(cap_pos.x, 0.0, cap_pos.z)
-		v.ai_has_obj = true
-		for s in get_tree().get_nodes_in_group("soldiers"):
-			if is_instance_valid(s):
-				s.add_collision_exception_with(v)
-				v.add_collision_exception_with(s)
-		vehicles.append(v)
-		idx += 1
+	veh_homes = map_def.get("vehicles", []).duplicate()
+	veh_slot.clear()
+	for i in range(veh_homes.size()):
+		veh_slot.append(15.0)
+		_spawn_one_vehicle(i)
+
+
+func _tick_vehicle_respawn() -> void:
+	if veh_homes.is_empty():
+		return
+	for i in range(veh_homes.size()):
+		var alive := false
+		for v in vehicles:
+			if is_instance_valid(v) and not v.dead and int(v.get_meta("slot", -1)) == i:
+				alive = true
+				break
+		if alive:
+			veh_slot[i] = 15.0
+		else:
+			veh_slot[i] = float(veh_slot[i]) - 1.0
+			if float(veh_slot[i]) <= 0.0:
+				_spawn_one_vehicle(i)
+				veh_slot[i] = 15.0
+				feed_msg("我方载具已重新部署")
+	var keep: Array = []
+	for v in vehicles:
+		if is_instance_valid(v) and not v.dead:
+			keep.append(v)
+	vehicles = keep
 
 
 func _setup_editor() -> void:
