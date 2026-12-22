@@ -1,9 +1,12 @@
 extends Control
 
-const CY := Color(0.32, 0.86, 0.95)
+const CY := Color(0.42, 0.80, 0.98)
 const WH := Color(0.94, 0.97, 1.0)
-const DIM := Color(0.58, 0.66, 0.73)
-const RED := Color(0.95, 0.32, 0.28)
+const DIM := Color(0.60, 0.68, 0.75)
+const RED := Color(0.96, 0.36, 0.30)
+const AMB := Color(1.0, 0.76, 0.30)
+const BG := Color(0.025, 0.04, 0.055, 0.62)
+const EDGE := Color(0.72, 0.84, 0.92, 0.24)
 
 var player
 var world
@@ -42,70 +45,89 @@ func _draw() -> void:
 		return
 	var vp := get_viewport_rect().size
 	var c := vp * 0.5
+	var in_veh: bool = player.in_vehicle != null and is_instance_valid(player.in_vehicle)
 
 	_frame(vp)
 
-	if player.aiming and not player.dead:
-		_draw_scope(vp, c)
+	if player.dead:
+		if world:
+			_draw_minimap(vp)
+			_draw_topbar(vp, c)
+			_draw_feed(vp)
+		_draw_dead(vp, c)
+		if world and world.game_over:
+			_draw_result(vp, c)
+		return
+
+	if in_veh:
+		_draw_vehicle_cross(c, player.in_vehicle)
 	else:
-		_draw_cross(c)
+		if player.aiming:
+			_draw_scope(vp, c)
+		else:
+			_draw_cross(c)
 
 	if player.hurt_t > 0.0:
 		_draw_hurt(c)
 
 	var low: float = clampf(1.0 - player.health / 45.0, 0.0, 1.0)
-	if low > 0.0 and not player.dead:
+	if low > 0.0 and not in_veh:
 		var a: float = 0.22 + 0.10 * sin(pulse * 6.0)
 		_draw_vignette(Color(0.55, 0.05, 0.05, a * low))
 
-	_draw_vitals(vp)
-	_draw_ammo(vp)
-	_draw_top(c)
+	if in_veh:
+		_draw_vehicle_hud(vp)
+	else:
+		_draw_vitals(vp)
+		_draw_ammo(vp)
+	_draw_compass(c)
 	if world:
-		_draw_capture(c)
+		_draw_topbar(vp, c)
 		_draw_minimap(vp)
+		_draw_feed(vp)
+		_draw_score(vp)
 
-	if player.hit_t > 0.0:
+	if player.hit_t > 0.0 and not in_veh:
 		var a2: float = clampf(player.hit_t / 0.18, 0.0, 1.0)
 		var hc := Color(0.85, 1.0, 1.0, a2)
 		for d in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
 			draw_line(c + d * 8.0, c + d * 17.0, hc, 2.0)
 
 	if kill_pop > 0.0:
-		var kc := Color(CY.r, CY.g, CY.b, clampf(kill_pop, 0.0, 1.0))
-		_txt(Vector2(c.x, c.y - 68), "击倒目标  +1" if zh else "TARGET DOWN  +1", 20, kc, true, font)
-
-	if player.dead:
-		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.20, 0.02, 0.03, 0.46))
-		_txt(Vector2(c.x, c.y - 26), "信号中断" if zh else "SIGNAL LOST", 44, WH, true, font)
-		var touch_on: bool = GS.touch != null
-		var hint := "%.1f 秒后重新部署" % maxf(player.respawn_t, 0.0) if zh else "REDEPLOY IN %.1f S" % maxf(player.respawn_t, 0.0)
-		if touch_on:
-			hint = "点击屏幕立即部署"
-		_txt(Vector2(c.x, c.y + 22), hint, 18, Color(CY.r, CY.g, CY.b, 0.9), true, font)
-		if zh and player.last_killer != "":
-			_txt(Vector2(c.x, c.y + 50), "被 %s 击杀" % player.last_killer, 15, DIM, true, font)
-		if world != null and world.has_method("deploy_name"):
-			if touch_on:
-				_txt(Vector2(c.x, c.y + 86), "部署点：%s" % world.deploy_name(), 16, Color(0.85, 0.95, 1.0, 0.9), true, font)
-			else:
-				_txt(Vector2(c.x, c.y + 86), "部署点：%s   [T] 切换" % world.deploy_name(), 16, Color(0.85, 0.95, 1.0, 0.9), true, font)
+		var kc := Color(AMB.r, AMB.g, AMB.b, clampf(kill_pop, 0.0, 1.0))
+		_txt(Vector2(c.x, c.y - 68), "击杀目标  +100" if zh else "TARGET DOWN  +100", 18, kc, true, font)
 
 	if world and world.game_over:
-		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.02, 0.03, 0.72))
-		var big := "攻防胜利" if world.won else "防线失守"
-		if not zh:
-			big = "VICTORY" if world.won else "DEFEAT"
-		var col2 := CY if world.won else RED
-		_txt(Vector2(c.x, c.y - 26), big, 62, col2, true, font)
-		_txt(Vector2(c.x, c.y + 30), "剩余兵力 %d  ·  攻占 %d/%d  ·  积分 %d" % [int(ceil(world.tickets_us)), mini(world.sector_i, world.sectors.size()), world.sectors.size(), world.p_score], 26, WH, true, font)
-		_txt(Vector2(c.x, c.y + 74), ("点击屏幕重新开始" if GS.touch != null else "按 ENTER 重新部署") if zh else "PRESS ENTER TO REDEPLOY", 17, Color(CY.r, CY.g, CY.b, 0.85), true, font)
+		_draw_result(vp, c)
+
+
+func _panel(r: Rect2, bg: Color = BG, edge: Color = EDGE) -> void:
+	var x := r.position.x
+	var y := r.position.y
+	var w := r.size.x
+	var h := r.size.y
+	var k := 8.0
+	var pts := PackedVector2Array([
+		Vector2(x + k, y), Vector2(x + w, y), Vector2(x + w, y + h - k),
+		Vector2(x + w - k, y + h), Vector2(x, y + h), Vector2(x, y + k),
+	])
+	draw_colored_polygon(pts, bg)
+	var outline := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[0]])
+	draw_polyline(outline, edge, 1.2)
+	# 左上角高亮
+	draw_line(Vector2(x + k, y), Vector2(x + k + 26.0, y), Color(CY.r, CY.g, CY.b, 0.75), 1.6)
+	draw_line(Vector2(x, y + k), Vector2(x, y + k + 16.0), Color(CY.r, CY.g, CY.b, 0.75), 1.6)
+
+
+func _bar(r: Rect2, f: float, col: Color) -> void:
+	draw_rect(r, Color(1, 1, 1, 0.10))
+	draw_rect(Rect2(r.position.x, r.position.y, r.size.x * clampf(f, 0.0, 1.0), r.size.y), col)
 
 
 func _frame(vp: Vector2) -> void:
-	var m := 16.0
-	var l := 30.0
-	var col := Color(CY.r, CY.g, CY.b, 0.35)
+	var m := 14.0
+	var l := 34.0
+	var col := Color(CY.r, CY.g, CY.b, 0.30)
 	var corners := [
 		[Vector2(m, m), Vector2(m + l, m), Vector2(m, m + l)],
 		[Vector2(vp.x - m, m), Vector2(vp.x - m - l, m), Vector2(vp.x - m, m + l)],
@@ -119,12 +141,42 @@ func _frame(vp: Vector2) -> void:
 
 func _draw_cross(c: Vector2) -> void:
 	var gap: float = 6.0 + minf(player.recoil.length() * 900.0, 16.0)
-	var col := Color(0.90, 0.96, 1.0, 0.85)
+	var col := Color(0.92, 0.97, 1.0, 0.88)
+	draw_line(c + Vector2(-gap, 0), c + Vector2(-gap - 8, 0), Color(0, 0, 0, 0.35), 3.2)
+	draw_line(c + Vector2(gap, 0), c + Vector2(gap + 8, 0), Color(0, 0, 0, 0.35), 3.2)
 	draw_line(c + Vector2(-gap, 0), c + Vector2(-gap - 8, 0), col, 1.6)
 	draw_line(c + Vector2(gap, 0), c + Vector2(gap + 8, 0), col, 1.6)
 	draw_line(c + Vector2(0, -gap), c + Vector2(0, -gap - 8), col, 1.6)
 	draw_line(c + Vector2(0, gap), c + Vector2(0, gap + 8), col, 1.6)
-	draw_circle(c, 1.5, Color(CY.r, CY.g, CY.b, 0.9))
+	draw_circle(c, 1.5, Color(CY.r, CY.g, CY.b, 0.95))
+
+
+func _draw_vehicle_cross(c: Vector2, v) -> void:
+	if v.has_method("is_aircraft"):
+		draw_arc(c, 24.0, 0.0, TAU, 36, Color(0.92, 0.97, 1.0, 0.55), 1.4)
+		draw_circle(c, 1.8, Color(0.92, 0.97, 1.0, 0.92))
+		for k in range(4):
+			var a: float = k * PI * 0.5
+			draw_line(c + Vector2(cos(a), sin(a)) * 28.0, c + Vector2(cos(a), sin(a)) * 38.0, Color(0.92, 0.97, 1.0, 0.45), 1.2)
+		# 机头指向
+		draw_line(c + Vector2(0, -46.0), c + Vector2(0, -60.0), Color(CY.r, CY.g, CY.b, 0.8), 1.6)
+	elif v.has_method("is_tank"):
+		draw_arc(c, 30.0, 0.0, TAU, 36, Color(0.92, 0.97, 1.0, 0.45), 1.3)
+		var cd: float = float(v.get("shell_t"))
+		var frac: float = clampf(cd / 2.8, 0.0, 1.0)
+		if frac > 0.002:
+			draw_arc(c, 37.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - frac), 36, Color(1.0, 0.72, 0.25, 0.9), 2.6)
+		else:
+			draw_arc(c, 37.0, 0.0, TAU, 36, Color(CY.r, CY.g, CY.b, 0.40), 1.4)
+		for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			draw_line(c + d * 14.0, c + d * 44.0, Color(0.92, 0.97, 1.0, 0.8), 1.6)
+		draw_circle(c, 2.0, Color(0.92, 0.97, 1.0, 0.95))
+		for i in range(-3, 4):
+			if i == 0:
+				continue
+			draw_line(c + Vector2(i * 10.0, 48.0), c + Vector2(i * 10.0, 54.0), Color(0.92, 0.97, 1.0, 0.35), 1.2)
+	else:
+		_draw_cross(c)
 
 
 func _draw_scope(vp: Vector2, c: Vector2) -> void:
@@ -150,89 +202,175 @@ func _draw_scope(vp: Vector2, c: Vector2) -> void:
 
 
 func _draw_vitals(vp: Vector2) -> void:
-	var x := 42.0
-	var y := vp.y - 74.0
-	_txt(Vector2(x, y - 24), "生命" if zh else "VITALS", 12, DIM, false, font)
+	var w := 292.0
+	var h := 74.0
+	var r := Rect2(28.0, vp.y - h - 24.0, w, h)
+	_panel(r)
 	var hp: float = clampf(player.health / 100.0, 0.0, 1.0)
-	_txt(Vector2(x, y + 8), "%03d" % int(ceil(player.health)), 30, WH if hp > 0.35 else RED, false, mono)
-	draw_rect(Rect2(x, y + 18, 232, 8), Color(1, 1, 1, 0.08))
-	var segs := 20
+	var col: Color = CY if hp > 0.35 else RED
+	var ix := r.position.x + 26.0
+	var iy := r.position.y + 26.0
+	draw_rect(Rect2(ix - 9.0, iy - 3.0, 18.0, 6.0), Color(col.r, col.g, col.b, 0.9))
+	draw_rect(Rect2(ix - 3.0, iy - 9.0, 6.0, 18.0), Color(col.r, col.g, col.b, 0.9))
+	_txt(Vector2(r.position.x + 48.0, r.position.y + 33.0), "%03d" % int(ceil(maxf(player.health, 0.0))), 30, WH if hp > 0.35 else RED, false, mono)
+	_txt(Vector2(r.position.x + 124.0, r.position.y + 33.0), "/ 100", 12, DIM, false, mono)
+	_txt_right(Vector2(r.position.x + w - 12.0, r.position.y + 22.0), "步兵 · 突击手" if zh else "INFANTRY", 11, DIM, font)
+	var bx := r.position.x + 48.0
+	var by := r.position.y + 45.0
+	var bw := w - 64.0
+	draw_rect(Rect2(bx, by, bw, 7.0), Color(1, 1, 1, 0.09))
+	var segs := 24
 	for i in range(segs):
 		if float(i) / float(segs) < hp:
-			var col: Color = CY if hp > 0.35 else RED
-			draw_rect(Rect2(x + i * 11.6, y + 18, 9.0, 8), Color(col.r, col.g, col.b, 0.9))
-	draw_rect(Rect2(x, y + 18, 232, 8), Color(CY.r, CY.g, CY.b, 0.25), false, 1.0)
+			draw_rect(Rect2(bx + i * (bw / segs) + 0.6, by, bw / segs - 1.2, 7.0), Color(col.r, col.g, col.b, 0.92))
+	_txt(Vector2(bx, by + 22.0), "生命值" if zh else "HEALTH", 10, DIM, false, font)
 
 
 func _draw_ammo(vp: Vector2) -> void:
-	var rx := vp.x - 42.0
-	var y := vp.y - 52.0
-	_txt(Vector2(rx - 150, y - 34), player.weapon_name(), 15, DIM, false, font)
+	var w := 292.0
+	var h := 74.0
+	var r := Rect2(vp.x - w - 28.0, vp.y - h - 24.0, w, h)
+	_panel(r)
+	var wcfg: Dictionary = player.cfg()
+	_txt(Vector2(r.position.x + 14.0, r.position.y + 24.0), player.weapon_name(), 14, Color(0.88, 0.93, 0.98), false, font)
 	var big := "%02d" % player.ammo
-	var bw := mono.get_string_size(big, HORIZONTAL_ALIGNMENT_LEFT, -1, 42).x
-	draw_string(mono, Vector2(rx - 74 - bw, y + 4), big, HORIZONTAL_ALIGNMENT_LEFT, -1, 42, WH if player.ammo > 0 else RED)
-	var sm := "/ %03d" % player.reserve
-	draw_string(mono, Vector2(rx - 70, y), sm, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, DIM)
-	var mode := "AUTO" if bool(player.cfg()["auto"]) else "SEMI"
+	var bw2 := mono.get_string_size(big, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
+	var bx := r.position.x + 14.0
+	draw_string(mono, Vector2(bx, r.position.y + 66.0), big, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, WH if player.ammo > 0 else RED)
+	draw_string(mono, Vector2(bx + bw2 + 8.0, r.position.y + 64.0), "/ %03d" % player.reserve, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, DIM)
+	var rx := r.position.x + w - 14.0
+	var mode := "AUTO" if bool(wcfg["auto"]) else "SEMI"
+	_txt_right(Vector2(rx, r.position.y + 26.0), mode, 12, CY, mono)
+	_txt_right(Vector2(rx, r.position.y + 48.0), "手雷 ×%d" % player.grenades, 12, WH, font)
+	_txt_right(Vector2(rx, r.position.y + 66.0), "[G]", 10, DIM, mono)
 	if player.reload_t > 0.0:
-		mode = "RELOAD"
-		draw_rect(Rect2(rx - 150, y + 16, 150, 3), Color(1, 1, 1, 0.12))
-		var f: float = 1.0 - player.reload_t / float(player.cfg()["reload"])
-		draw_rect(Rect2(rx - 150, y + 16, 150 * clampf(f, 0.0, 1.0), 3), Color(CY.r, CY.g, CY.b, 0.9))
-	draw_string(mono, Vector2(rx - 150, y + 34), mode, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(CY.r, CY.g, CY.b, 0.7))
-	_txt(Vector2(rx - 150, y + 54), "手雷 ×%d  [G]" % player.grenades, 13, DIM, false, font)
+		var f: float = 1.0 - player.reload_t / float(wcfg["reload"])
+		draw_rect(Rect2(r.position.x + 12.0, r.position.y + h - 8.0, w - 24.0, 3.0), Color(1, 1, 1, 0.12))
+		draw_rect(Rect2(r.position.x + 12.0, r.position.y + h - 8.0, (w - 24.0) * clampf(f, 0.0, 1.0), 3.0), CY)
+		_txt(Vector2(bx + bw2 + 8.0, r.position.y + 46.0), "换弹中", 11, CY, false, font)
+	for i in range(6):
+		var sx: float = r.position.x + 14.0 + i * 11.0
+		var on_i: bool = i == player.weapon_i
+		draw_rect(Rect2(sx, r.position.y + 30.0, 7.0, 3.0), Color(CY.r, CY.g, CY.b, 0.95) if on_i else Color(1, 1, 1, 0.18))
 
 
-func _draw_top(c: Vector2) -> void:
+func _draw_vehicle_hud(vp: Vector2) -> void:
+	var v = player.in_vehicle
+	if not is_instance_valid(v):
+		return
+	var w := 540.0
+	var h := 92.0
+	var r := Rect2(vp.x - w * 0.5, vp.y - h - 26.0, w, h)
+	_panel(r)
+	var title := "装甲车" if zh else "APC"
+	var maxhp := 600.0
+	if v.has_method("is_tank"):
+		title = "主战坦克" if zh else "MBT"
+		maxhp = 600.0
+	elif v.has_method("is_aircraft"):
+		title = "战机" if zh else "FIGHTER"
+		maxhp = 260.0
+	var hp_ratio: float = clampf(float(v.get("hp")) / maxhp, 0.0, 1.0)
+	var hc := Color(0.36, 0.86, 0.98)
+	if hp_ratio < 0.5:
+		hc = AMB
+	if hp_ratio < 0.25:
+		hc = RED
+	_txt(Vector2(r.position.x + 16.0, r.position.y + 25.0), title, 16, WH, false, font)
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	_txt(Vector2(r.position.x + 16.0, r.position.y + 48.0), "车体" if zh else "HULL", 11, DIM, false, font)
+	var bw := 150.0
+	draw_rect(Rect2(r.position.x + 16.0, r.position.y + 56.0, bw, 6.0), Color(1, 1, 1, 0.10))
+	draw_rect(Rect2(r.position.x + 16.0, r.position.y + 56.0, bw * hp_ratio, 6.0), hc)
+	_txt(Vector2(r.position.x + 174.0, r.position.y + 63.0), "%d%%" % int(hp_ratio * 100.0), 13, hc, false, mono)
+	if v.has_method("is_aircraft"):
+		var spd_k: int = int(float(v.get("fly_speed")) * 3.6)
+		var alt_m: int = int(v.global_position.y)
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h   高度 %d m" % [spd_k, alt_m], 14, WH, font)
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), "机炮 就绪   炸弹 ×%d" % int(v.get("bombs")), 14, AMB, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火键 机炮   瞄准键 投弹   下车键 降落" if touch_on else "W/S 油门   A/D 转向   鼠标 机头   左键 机炮   右键/空格 投弹   F 降落下车", 11, DIM, true, font)
+	elif v.has_method("is_tank"):
+		var spd2: float = float(v.get("drive_spd")) * 3.6
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h" % int(spd2), 14, WH, font)
+		var shell_t: float = float(v.get("shell_t"))
+		var gun_txt := "主炮 就绪" if shell_t <= 0.0 else "主炮 装填 %.1fs" % shell_t
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), gun_txt, 14, AMB if shell_t <= 0.0 else DIM, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 行驶/转向   开火键 主炮   瞄准键 机枪   下车键 下车" if touch_on else "W/S 行驶   A/D 转向   鼠标 瞄准   左键 主炮   右键 机枪   F 下车", 11, DIM, true, font)
+	else:
+		var spd3: float = v.linear_velocity.length() * 3.6
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h" % int(spd3), 14, WH, font)
+		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), "机枪 就绪", 14, AMB, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火键 机枪   下车键 下车" if touch_on else "W/S 油门   A/D 转向   鼠标 炮塔   左键 机枪   Space 手刹   F 下车", 11, DIM, true, font)
+
+
+func _draw_compass(c: Vector2) -> void:
 	var deg: float = fposmod(-rad_to_deg(player.yaw), 360.0)
+	var y := 144.0
+	var half := 170.0
+	draw_line(Vector2(c.x - half, y), Vector2(c.x + half, y), Color(1, 1, 1, 0.12), 1.0)
+	for i in range(-5, 6):
+		var x := c.x + i * 28.0
+		draw_line(Vector2(x, y), Vector2(x, y - (6.0 if i % 2 == 0 else 3.0)), Color(1, 1, 1, 0.25), 1.0)
 	var marks := [["N", 0.0], ["E", 90.0], ["S", 180.0], ["W", 270.0]]
 	for m in marks:
 		var a: float = wrapf(float(m[1]) - deg, -180.0, 180.0)
-		if absf(a) < 46.0:
-			var x := c.x + a / 46.0 * 170.0
-			draw_line(Vector2(x, 30), Vector2(x, 38), Color(CY.r, CY.g, CY.b, 0.55), 1.5)
-			draw_string(mono, Vector2(x - 4, 25), m[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, DIM)
-	for i in range(-3, 4):
-		var x2 := c.x + i * 24.0
-		draw_line(Vector2(x2, 30), Vector2(x2, 34), Color(1, 1, 1, 0.16), 1.0)
-	var label := "击杀 %d   阵亡 %d" % [player.kills, player.deaths] if zh else "KILLS %d   DEATHS %d" % [player.kills, player.deaths]
-	_txt(Vector2(c.x, 62), label, 14, Color(0.85, 0.9, 0.95, 0.85), true, font)
-	if world != null:
-		var vp2 := get_viewport_rect().size
-		_txt(Vector2(vp2.x - 180, 62), "积分 %d" % world.p_score, 15, CY, false, font)
+		if absf(a) < 52.0:
+			var x2 := c.x + a / 52.0 * half
+			var is_n: bool = String(m[0]) == "N"
+			_txt(Vector2(x2, y - 10.0), String(m[0]), 11, AMB if is_n else DIM, true, mono)
+	draw_line(Vector2(c.x, y - 9.0), Vector2(c.x, y + 5.0), Color(CY.r, CY.g, CY.b, 0.85), 1.6)
 
 
-func _draw_capture(c: Vector2) -> void:
-	if world.game_over:
+func _draw_topbar(vp: Vector2, c: Vector2) -> void:
+	if world == null:
 		return
-	var tk: float = world.tickets_us
-	_txt(Vector2(c.x - 118, 92), "攻方兵力" if zh else "TICKETS", 13, DIM, true, font)
-	_txt(Vector2(c.x - 62, 92), "%03d" % int(ceil(tk)), 24, CY, true, mono)
+	var panel := Rect2(c.x - 310.0, 12.0, 620.0, 78.0)
+	_panel(panel)
+	# 我方兵力
+	var left_x := c.x - 294.0
+	_txt(Vector2(left_x, 32.0), "我方兵力" if zh else "ALLIED TICKETS", 11, DIM, false, font)
+	_txt(Vector2(left_x, 59.0), "%03d" % int(ceil(world.tickets_us)), 25, CY, false, mono)
+	_bar(Rect2(left_x, 68.0, 150.0, 4.0), clampf(world.tickets_us / 300.0, 0.0, 1.0), CY)
+	# 敌方要点
+	var rx := c.x + 294.0
+	var n_sec: int = world.sectors.size()
+	var en_left: int = maxi(n_sec - world.sector_i, 0)
+	_txt_right(Vector2(rx, 32.0), "敌方据点" if zh else "ENEMY POINTS", 11, DIM, font)
+	_txt(Vector2(rx - 150.0, 59.0), "%02d/%02d" % [en_left, n_sec], 25, RED, false, mono)
+	_bar(Rect2(rx - 150.0, 68.0, 150.0, 4.0), float(en_left) / maxf(float(n_sec), 1.0), RED)
+	# 时间
 	var tms: int = int(maxf(world.time_left, 0.0))
 	var tstr := "%02d:%02d" % [tms / 60, tms % 60] if GS.battle_min > 0.0 else "∞"
-	_txt(Vector2(c.x + 62, 92), tstr, 24, Color(0.95, 0.97, 1.0), true, mono)
-	_txt(Vector2(c.x + 132, 92), "剩余时间" if zh else "TIME", 13, DIM, true, font)
-
-	var bar_w := 340.0
-	var by := 104.0
-	draw_rect(Rect2(c.x - bar_w * 0.5, by, bar_w, 5), Color(1, 1, 1, 0.10))
-	var f: float = clampf(tk / 300.0, 0.0, 1.0)
-	draw_rect(Rect2(c.x - bar_w * 0.5, by, bar_w * f, 5), CY)
-	draw_line(Vector2(c.x, by - 3), Vector2(c.x, by + 8), Color(1, 1, 1, 0.35), 1.0)
-
-	var n_sec: int = world.sectors.size()
-	var cur: int = mini(world.sector_i + 1, n_sec)
-	var sname := String(world.sectors[world.sector_i][2]) if world.sector_i < n_sec else ""
-	_txt(Vector2(c.x, 126), "据点 %d/%d  %s" % [cur, n_sec, sname], 14, Color(CY.r, CY.g, CY.b, 0.9), true, font)
-
-	var prog: float = world.cap_prog
+	_txt(Vector2(c.x, 34.0), tstr, 20, WH, true, mono)
+	# 当前据点
+	var sname := ""
+	var letter := "-"
+	if world.sector_i < n_sec:
+		sname = String(world.sectors[world.sector_i][2])
+		letter = char(65 + world.sector_i)
+	var title := "%s  %s" % [letter, sname] if zh else sname
+	_txt(Vector2(c.x, 56.0), title, 16, WH, true, font)
+	# 占领进度
+	var cw := 300.0
+	var bx := c.x - cw * 0.5
+	var by := 64.0
+	var prog: float = clampf(world.cap_prog, -1.0, 1.0)
+	draw_rect(Rect2(bx, by, cw, 6.0), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(bx, by, cw * 0.5, 6.0), Color(CY.r, CY.g, CY.b, 0.24))
+	draw_rect(Rect2(c.x, by, cw * 0.5, 6.0), Color(RED.r, RED.g, RED.b, 0.24))
+	if prog >= 0.0:
+		draw_rect(Rect2(c.x, by, cw * 0.5 * prog, 6.0), CY)
+	else:
+		draw_rect(Rect2(c.x + cw * 0.5 * prog, by, cw * 0.5 * -prog, 6.0), RED)
+	draw_line(Vector2(c.x, by - 3.0), Vector2(c.x, by + 9.0), Color(1, 1, 1, 0.65), 1.4)
+	# 状态
 	var state := ""
-	var st_col := Color(0.85, 0.9, 0.95)
+	var st_col := Color(0.86, 0.92, 0.97)
 	if prog >= 0.999:
 		state = "据点已控制" if zh else "POINT SECURED"
 		st_col = CY
 	elif prog <= -0.999:
-		state = "敌方控制中" if zh else "DEFENDED"
+		state = "敌方控制中" if zh else "ENEMY HELD"
 		st_col = RED
 	elif prog > 0.001:
 		state = "攻占中 %d%%" % int(prog * 50.0 + 50.0)
@@ -242,46 +380,81 @@ func _draw_capture(c: Vector2) -> void:
 		st_col = RED
 	else:
 		state = "前往下一个据点" if zh else "ADVANCE TO NEXT POINT"
-	_txt(Vector2(c.x, 148), state, 15, st_col, true, font)
+	_txt(Vector2(c.x, 107.0), state, 13, st_col, true, font)
+	# 据点编号条
+	var pip_w := 22.0
+	var total_w: float = n_sec * pip_w
+	for i in range(n_sec):
+		var px: float = c.x - total_w * 0.5 + i * pip_w + 4.0
+		var pr := Rect2(px, 118.0, 14.0, 14.0)
+		var ch := char(65 + i)
+		if i < world.captured.size():
+			draw_rect(pr, Color(CY.r, CY.g, CY.b, 0.88))
+			_txt(Vector2(px + 7.0, 129.0), ch, 10, Color(0.02, 0.06, 0.09), true, mono)
+		elif i == world.sector_i:
+			var blink: float = 0.55 + 0.45 * sin(pulse * 5.0)
+			draw_rect(pr, Color(AMB.r, AMB.g, AMB.b, 0.22))
+			draw_rect(pr, Color(AMB.r, AMB.g, AMB.b, blink), false, 1.6)
+			_txt(Vector2(px + 7.0, 129.0), ch, 10, AMB, true, mono)
+		else:
+			draw_rect(pr, Color(1, 1, 1, 0.07))
+			draw_rect(pr, Color(1, 1, 1, 0.18), false, 1.0)
+			_txt(Vector2(px + 7.0, 129.0), ch, 10, DIM, true, mono)
 
-	var cw := 240.0
-	var cy := 158.0
-	draw_rect(Rect2(c.x - cw * 0.5, cy, cw, 3), Color(1, 1, 1, 0.10))
-	var mid := c.x
-	if prog >= 0.0:
-		draw_rect(Rect2(mid, cy, cw * 0.5 * prog, 3), Color(CY.r, CY.g, CY.b, 0.9))
-	else:
-		draw_rect(Rect2(mid + cw * 0.5 * prog, cy, cw * 0.5 * -prog, 3), RED)
 
-	if world.feed.size() > 0:
-		var fy := 192.0
-		var n: int = mini(4, world.feed.size())
-		for i in range(n):
-			var txt: String = world.feed[world.feed.size() - 1 - i]
-			_txt(Vector2(c.x, fy + i * 20), txt, 12, Color(0.70, 0.76, 0.82, 0.75 - i * 0.12), true, font)
+func _draw_score(vp: Vector2) -> void:
+	if world == null:
+		return
+	var r := Rect2(vp.x - 186.0, 16.0, 160.0, 62.0)
+	_panel(r)
+	_txt(Vector2(r.position.x + 12.0, r.position.y + 22.0), "积分" if zh else "SCORE", 10, DIM, false, font)
+	_txt(Vector2(r.position.x + 12.0, r.position.y + 50.0), "%d" % world.p_score, 24, AMB, false, mono)
+	_txt_right(Vector2(r.position.x + r.size.x - 12.0, r.position.y + 26.0), "击杀 %d" % player.kills, 12, WH, font)
+	_txt_right(Vector2(r.position.x + r.size.x - 12.0, r.position.y + 48.0), "阵亡 %d" % player.deaths, 12, DIM, font)
 
-	if player.in_vehicle != null and is_instance_valid(player.in_vehicle):
-		var v = player.in_vehicle
-		var vp2 := get_viewport_rect().size
-		var spd: float = v.linear_velocity.length() * 3.6
-		var cx: float = vp2.x * 0.5
-		var ratio: float = clampf(v.hp / v.MAX_HP, 0.0, 1.0)
-		var bw := 300.0
-		var bxp: float = cx - bw * 0.5
-		var byp: float = vp2.y - 102.0
-		_txt(Vector2(cx, byp - 22), ("装甲车  %d km/h   下车" if GS.touch != null else "装甲车  %d km/h   F 下车") % int(spd), 17, Color(0.85, 0.95, 1.0, 0.92), true, font)
-		var hc := Color(0.30, 0.90, 0.95)
-		if ratio < 0.5:
-			hc = Color(0.98, 0.78, 0.25)
-		if ratio < 0.25:
-			hc = Color(0.98, 0.30, 0.24)
-		draw_rect(Rect2(bxp, byp, bw, 8), Color(1, 1, 1, 0.12))
-		draw_rect(Rect2(bxp, byp, bw * ratio, 8), hc)
-		draw_rect(Rect2(bxp - 1, byp - 1, bw + 2, 10), Color(1, 1, 1, 0.25), false, 1.0)
-		for k in range(1, 4):
-			draw_line(Vector2(bxp + bw * k / 4.0, byp), Vector2(bxp + bw * k / 4.0, byp + 8), Color(0, 0, 0, 0.45), 1.0)
-		_txt(Vector2(bxp + bw + 12, byp + 10), "车体 %d%%" % int(ratio * 100.0), 14, hc, false, font)
-		_txt(Vector2(cx, vp2.y - 66), "左摇杆 油门与转向   开火键 车载机枪" if GS.touch != null else "W/S 油门倒车   A/D 转向   Space 手刹   左键 车载机枪", 13, DIM, true, font)
+
+func _draw_feed(vp: Vector2) -> void:
+	if world == null or world.feed.size() <= 0:
+		return
+	var x := 34.0
+	var y0 := 278.0
+	var n: int = mini(5, world.feed.size())
+	for i in range(n):
+		var txt: String = world.feed[world.feed.size() - 1 - i]
+		var col := Color(0.86, 0.92, 0.97, 0.95 - i * 0.15)
+		if i == 0:
+			draw_rect(Rect2(x - 9.0, y0 + i * 19.0 - 11.0, 2.4, 13.0), Color(CY.r, CY.g, CY.b, 0.9))
+		_txt(Vector2(x, y0 + i * 19.0), txt, 12, col, false, font)
+
+
+func _draw_dead(vp: Vector2, c: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, vp), Color(0.12, 0.015, 0.02, 0.58))
+	_panel(Rect2(c.x - 280.0, c.y - 96.0, 560.0, 190.0), Color(0.05, 0.03, 0.03, 0.82), Color(0.96, 0.36, 0.30, 0.55))
+	_txt(Vector2(c.x, c.y - 42.0), "信号中断" if zh else "SIGNAL LOST", 42, WH, true, font)
+	var touch_on: bool = GS.touch != null
+	var hint := "%.1f 秒后重新部署" % maxf(player.respawn_t, 0.0) if zh else "REDEPLOY IN %.1f S" % maxf(player.respawn_t, 0.0)
+	if touch_on:
+		hint = "点击屏幕立即部署"
+	_txt(Vector2(c.x, c.y + 0.0), hint, 18, Color(CY.r, CY.g, CY.b, 0.9), true, font)
+	if zh and player.last_killer != "":
+		_txt(Vector2(c.x, c.y + 28.0), "被 %s 击杀" % player.last_killer, 14, DIM, true, font)
+	if world != null and world.has_method("deploy_name"):
+		if touch_on:
+			_txt(Vector2(c.x, c.y + 64.0), "部署点：%s" % world.deploy_name(), 15, Color(0.85, 0.95, 1.0, 0.9), true, font)
+		else:
+			_txt(Vector2(c.x, c.y + 64.0), "部署点：%s   [T] 切换" % world.deploy_name(), 15, Color(0.85, 0.95, 1.0, 0.9), true, font)
+
+
+func _draw_result(vp: Vector2, c: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.02, 0.03, 0.72))
+	_panel(Rect2(c.x - 350.0, c.y - 120.0, 700.0, 250.0), Color(0.03, 0.05, 0.07, 0.85), Color(CY.r, CY.g, CY.b, 0.45))
+	var big := "攻防胜利" if world.won else "防线失守"
+	if not zh:
+		big = "VICTORY" if world.won else "DEFEAT"
+	var col2 := CY if world.won else RED
+	_txt(Vector2(c.x, c.y - 52.0), big, 58, col2, true, font)
+	_txt(Vector2(c.x, c.y + 10.0), "剩余兵力 %d  ·  攻占 %d/%d  ·  积分 %d" % [int(ceil(world.tickets_us)), mini(world.sector_i, world.sectors.size()), world.sectors.size(), world.p_score], 24, WH, true, font)
+	_txt(Vector2(c.x, c.y + 56.0), ("点击屏幕重新开始" if GS.touch != null else "按 ENTER 重新部署") if zh else "PRESS ENTER TO REDEPLOY", 16, Color(CY.r, CY.g, CY.b, 0.85), true, font)
 
 
 func _ensure_mm() -> void:
@@ -318,13 +491,17 @@ func _draw_minimap(vp: Vector2) -> void:
 	if mm_span <= 0.0:
 		return
 	var size := 198.0
-	var origin := Vector2(40.0, 48.0)
-	var bg := Color(0.02, 0.05, 0.08, 0.62)
-	draw_rect(Rect2(origin, Vector2(size, size)), bg)
-	for i in range(1, 4):
-		var t := float(i) / 4.0 * size
-		draw_line(origin + Vector2(t, 0), origin + Vector2(t, size), Color(1, 1, 1, 0.06), 1.0)
-		draw_line(origin + Vector2(0, t), origin + Vector2(size, t), Color(1, 1, 1, 0.06), 1.0)
+	var origin := Vector2(40.0, 34.0)
+	_panel(Rect2(origin - Vector2(12.0, 10.0), Vector2(size + 24.0, size + 38.0)), Color(0.02, 0.035, 0.05, 0.62))
+	draw_rect(Rect2(origin, Vector2(size, size)), Color(0.02, 0.04, 0.06, 0.72))
+	for i in range(1, 6):
+		var t := float(i) / 6.0 * size
+		draw_line(origin + Vector2(t, 0), origin + Vector2(t, size), Color(1, 1, 1, 0.05), 1.0)
+		draw_line(origin + Vector2(0, t), origin + Vector2(size, t), Color(1, 1, 1, 0.05), 1.0)
+	for i in range(0, 10):
+		var tt := float(i) / 9.0 * size
+		draw_line(origin + Vector2(tt, 0), origin + Vector2(tt, 4), Color(1, 1, 1, 0.22), 1.0)
+		draw_line(origin + Vector2(0, tt), origin + Vector2(4, tt), Color(1, 1, 1, 0.22), 1.0)
 	# 据点
 	for i in range(world.sectors.size()):
 		var sd = world.sectors[i]
@@ -333,17 +510,17 @@ func _draw_minimap(vp: Vector2) -> void:
 		var q := _mm_pt(sp, origin, size)
 		var col := Color(0.58, 0.65, 0.72, 0.55)
 		if i < world.captured.size():
-			col = Color(CY.r, CY.g, CY.b, 0.8)
+			col = Color(CY.r, CY.g, CY.b, 0.85)
 		elif i == world.sector_i:
-			col = Color(1.0, 0.78, 0.25, 0.95)
-		draw_arc(q, rr, 0.0, TAU, 28, col, 1.6)
-		if i == world.sector_i:
-			draw_circle(q, 2.6, col)
+			col = Color(AMB.r, AMB.g, AMB.b, 0.95)
+		draw_circle(q, rr, Color(col.r, col.g, col.b, 0.10))
+		draw_arc(q, rr, 0.0, TAU, 28, col, 1.5)
+		_txt(Vector2(q.x + rr + 3.0, q.y - rr + 2.0), char(65 + i), 10, col, false, mono)
 	# 载具
 	for v in world.vehicles:
 		if is_instance_valid(v) and not v.dead:
 			var mp := _mm_pt(v.global_position, origin, size)
-			draw_rect(Rect2(mp - Vector2(3, 3), Vector2(6, 6)), Color(0.45, 0.95, 0.55, 0.9))
+			draw_rect(Rect2(mp - Vector2(3.5, 3.5), Vector2(7, 7)), Color(0.42, 0.95, 0.62, 0.92))
 	# 坦克
 	for tk in world.tanks:
 		if is_instance_valid(tk) and not tk.dead:
@@ -358,7 +535,7 @@ func _draw_minimap(vp: Vector2) -> void:
 			var pq := _mm_pt(pl.global_position, origin, size)
 			var pc := Color(0.50, 0.95, 1.0, 0.95) if pl.team == 0 else Color(1.0, 0.48, 0.36, 0.95)
 			draw_polyline(PackedVector2Array([pq + Vector2(0, -5), pq + Vector2(4.5, 3.5), pq + Vector2(0, 1.5), pq + Vector2(-4.5, 3.5), pq + Vector2(0, -5)]), pc, 1.6)
-	# 士兵：友军全显；敌军只显示在玩家附近或当前据点圈内的
+	# 士兵
 	var ppos: Vector3 = player.global_position
 	var cur_sp: Vector3 = world.sectors[world.sector_i][0] if world.sector_i < world.sectors.size() else Vector3.ZERO
 	for node in get_tree().get_nodes_in_group("soldiers"):
@@ -376,7 +553,7 @@ func _draw_minimap(vp: Vector2) -> void:
 	# 玩家箭头
 	var pp := _mm_pt(ppos, origin, size)
 	var dirv := Vector2(-sin(player.yaw), -cos(player.yaw))
-	draw_line(pp, pp + dirv * 9.0, Color(1, 1, 1, 0.95), 2.4)
+	draw_line(pp, pp + dirv * 10.0, Color(1, 1, 1, 0.95), 2.4)
 	draw_circle(pp, 3.0, Color(1, 1, 1, 0.95))
 	# 标记进攻点
 	if world.ping_active:
@@ -385,11 +562,12 @@ func _draw_minimap(vp: Vector2) -> void:
 		draw_arc(mq, pr, 0.0, TAU, 18, Color(1.0, 0.62, 0.15, 0.95), 2.0)
 		draw_circle(mq, 2.2, Color(1.0, 0.62, 0.15, 0.95))
 		var pd: float = Vector2(world.ping_pos.x - ppos.x, world.ping_pos.z - ppos.z).length()
-		_txt(Vector2(origin.x + size + 8.0, origin.y + 18.0), "进攻点 %dm" % int(pd), 13, Color(1.0, 0.72, 0.3, 0.95), false, font)
-		_txt(Vector2(origin.x + size + 8.0, origin.y + 36.0), "%d秒" % int(ceil(world.ping_t)), 11, Color(1.0, 0.72, 0.3, 0.7), false, font)
-	draw_rect(Rect2(origin, Vector2(size, size)), Color(CY.r, CY.g, CY.b, 0.45), false, 1.5)
-	var hint := "V / 中键 标记进攻点" if GS.touch == null else "点“标记”下达进攻目标"
-	_txt(Vector2(origin.x, origin.y + size + 16.0), hint, 11, Color(0.58, 0.66, 0.73, 0.85), false, font)
+		_txt(Vector2(origin.x + size + 14.0, origin.y + 22.0), "进攻点 %dm" % int(pd), 13, Color(1.0, 0.72, 0.3, 0.95), false, font)
+		_txt(Vector2(origin.x + size + 14.0, origin.y + 40.0), "%d秒" % int(ceil(world.ping_t)), 11, Color(1.0, 0.72, 0.3, 0.7), false, font)
+	# 标题与提示
+	var mname := String(world.map_def.get("name", ""))
+	_txt(Vector2(origin.x + 2.0, origin.y + size + 18.0), mname, 11, Color(0.78, 0.86, 0.92, 0.9), false, font)
+	_txt_right(Vector2(origin.x + size - 2.0, origin.y + size + 18.0), "V / 中键 标记" if GS.touch == null else "标记键 进攻点", 10, DIM, font)
 
 
 func _draw_hurt(c: Vector2) -> void:
@@ -420,3 +598,8 @@ func _txt(pos: Vector2, s: String, size: int, col: Color, centered: bool, f: Fon
 		draw_string(f, Vector2(pos.x - w * 0.5, pos.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 	else:
 		draw_string(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func _txt_right(pos: Vector2, s: String, size: int, col: Color, f: Font) -> void:
+	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	draw_string(f, Vector2(pos.x - w, pos.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
