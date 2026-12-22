@@ -462,6 +462,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			switch_weapon((weapon_i + 1) % WEAPONS.size())
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			switch_weapon((weapon_i + WEAPONS.size() - 1) % WEAPONS.size())
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			ping_marker()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			pass
@@ -473,6 +475,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			toggle_vehicle()
 		elif event.keycode == KEY_G:
 			throw_grenade()
+		elif event.keycode == KEY_V:
+			ping_marker()
+
+
+func ping_marker() -> void:
+	if dead:
+		return
+	var w = get_tree().current_scene
+	if w != null and w.has_method("ping_from_player"):
+		w.ping_from_player()
 
 
 func toggle_vehicle() -> void:
@@ -544,6 +556,8 @@ func _process(delta: float) -> void:
 			switch_weapon((weapon_i + 1) % WEAPONS.size())
 		if GS.touch.take_tap("grenade"):
 			throw_grenade()
+		if GS.touch.take_tap("mark"):
+			ping_marker()
 		if GS.touch.take_tap("interact"):
 			toggle_vehicle()
 	if in_vehicle != null:
