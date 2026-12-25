@@ -618,9 +618,9 @@ func _process(delta: float) -> void:
 		var up_h := 3.4
 		var want_fov := 82.0
 		if v.has_method("is_aircraft"):
-			anchor = v.global_position + Vector3(0.0, 1.2, 0.0)
-			dist_back = 16.0
-			up_h = 4.6
+			anchor = v.global_position + Vector3(0.0, 2.3, 0.0)
+			dist_back = 14.5
+			up_h = 5.2
 			want_fov = 90.0
 		elif v.has_method("is_tank"):
 			anchor = v.global_position + Vector3(0.0, 2.5, 0.0)
