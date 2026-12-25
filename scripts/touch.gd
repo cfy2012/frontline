@@ -75,21 +75,24 @@ func _joy_center() -> Vector2:
 
 func _btn_list() -> Array:
 	var vp := get_viewport_rect().size
-	var in_veh: bool = player != null and player.in_vehicle != null
+	# 统一缩放：所有机型同一套网格，按钮尺寸/间距按屏幕等比缩放
+	var s: float = clampf(minf(vp.x / 1200.0, vp.y / 640.0), 0.72, 1.18)
+	var in_veh: bool = player != null and player.in_vehicle != null and is_instance_valid(player.in_vehicle)
 	var out: Array = []
-	out.append({"id": "fire", "c": Vector2(vp.x - 140.0, vp.y - 210.0), "r": 96.0, "label": "开火"})
-	out.append({"id": "ads", "c": Vector2(vp.x - 305.0, vp.y - 292.0), "r": 62.0, "label": "瞄准"})
-	out.append({"id": "reload", "c": Vector2(vp.x - 305.0, vp.y - 138.0), "r": 62.0, "label": "换弹"})
-	out.append({"id": "switch", "c": Vector2(vp.x - 140.0, vp.y - 388.0), "r": 58.0, "label": "换枪"})
-	out.append({"id": "grenade", "c": Vector2(vp.x - 305.0, vp.y - 432.0), "r": 58.0, "label": "手雷"})
-	out.append({"id": "jump", "c": Vector2(vp.x - 470.0, vp.y - 190.0), "r": 58.0, "label": "跳"})
-	out.append({"id": "interact", "c": Vector2(vp.x - 470.0, vp.y - 350.0), "r": 58.0, "label": "下车" if in_veh else "上车"})
-	out.append({"id": "mark", "c": Vector2(vp.x - 470.0, vp.y - 510.0), "r": 58.0, "label": "标记"})
-	out.append({"id": "pause", "c": Vector2(vp.x - 56.0, 130.0), "r": 40.0, "label": "II"})
+	# 右下方三列固定槽位（右列 / 中列 / 左列），进出载具位置不变，只换标签
+	out.append({"id": "fire", "c": Vector2(vp.x - 92.0 * s, vp.y - 96.0 * s), "r": 84.0 * s, "label": "开火"})
+	out.append({"id": "ads", "c": Vector2(vp.x - 230.0 * s, vp.y - 140.0 * s), "r": 54.0 * s, "label": "瞄准"})
+	out.append({"id": "reload", "c": Vector2(vp.x - 230.0 * s, vp.y - 270.0 * s), "r": 50.0 * s, "label": "换弹"})
+	out.append({"id": "switch", "c": Vector2(vp.x - 92.0 * s, vp.y - 262.0 * s), "r": 50.0 * s, "label": "换枪"})
+	out.append({"id": "grenade", "c": Vector2(vp.x - 230.0 * s, vp.y - 394.0 * s), "r": 50.0 * s, "label": "手雷"})
+	out.append({"id": "mark", "c": Vector2(vp.x - 92.0 * s, vp.y - 382.0 * s), "r": 50.0 * s, "label": "标记"})
+	out.append({"id": "interact", "c": Vector2(vp.x - 352.0 * s, vp.y - 96.0 * s), "r": 52.0 * s, "label": "下车" if in_veh else "上车"})
+	out.append({"id": "jump", "c": Vector2(vp.x - 352.0 * s, vp.y - 222.0 * s), "r": 52.0 * s, "label": "跳"})
+	out.append({"id": "pause", "c": Vector2(vp.x - 54.0, 112.0), "r": 36.0, "label": "II"})
 	if in_veh:
 		var v = player.in_vehicle
-		var is_air: bool = v != null and is_instance_valid(v) and v.has_method("is_aircraft")
-		var is_tk: bool = v != null and is_instance_valid(v) and v.has_method("is_tank")
+		var is_air: bool = v.has_method("is_aircraft")
+		var is_tk: bool = v.has_method("is_tank")
 		var keep: Array = []
 		for b in out:
 			var bid := String(b["id"])
