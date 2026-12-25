@@ -1,6 +1,7 @@
 extends Node3D
 const TankScript := preload("res://scripts/tank.gd")
 const PlaneScript := preload("res://scripts/plane.gd")
+const BuildingScript := preload("res://scripts/building.gd")
 
 const MAP := 1200.0
 const LEVEL := "res://scenes/level.tscn"
@@ -15,6 +16,7 @@ const SCORE_MAX := 200.0
 
 var obstacles: Array = []
 var obstacles3: Array = []
+var buildings: Array = []
 var stairs_spec: Array = []
 var holes_spec: Array = []
 var floor_regions: Array = []
@@ -465,6 +467,9 @@ func _add_block(b: Array, idx: int) -> void:
 	var tag := ""
 	if b.size() > 6:
 		tag = b[6]
+	# 可摧毁判定：够大够高、在战场范围内的楼（远景天际线高楼不参与）
+	var destruct: bool = (not GS.edit_mode) and h >= 4.5 and h <= 48.0 and minf(w, d) >= 4.0 and not (tag == "tower" and h >= 42.0)
+	var vis0: int = get_child_count()
 
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -486,16 +491,44 @@ func _add_block(b: Array, idx: int) -> void:
 	else:
 		_facade(x, z, w, d, h, tag)
 
-	var body := StaticBody3D.new()
+	if destruct:
+		var bd = BuildingScript.new()
+		bd.world = self
+		bd.kind = "block"
+		bd.max_hp = clampf(w * d * h * 0.11, 700.0, 2200.0)
+		bd.hp = bd.max_hp
+		bd.score_award = 200
+		bd.feed_name = "建筑"
+		bd.footprint = Rect2(Vector2(x, z), Vector2(w, d))
+		bd.height = h
+		bd.tint = col
+		bd.hollow = false
+		for k in range(vis0, get_child_count()):
+			if get_child(k) != bd:
+				bd.visuals.append(get_child(k))
+		bd.add_child(_block_collision(w, h, d))
+		bd.position = Vector3(x, h * 0.5, z)
+		add_child(bd)
+		buildings.append(bd)
+	else:
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(w, h, d)
+		cs.shape = bs
+		body.add_child(cs)
+		body.position = Vector3(x, h * 0.5, z)
+		add_child(body)
+
+	obstacles.append(Rect2(Vector2(x, z), Vector2(w, d)))
+
+
+func _block_collision(w: float, h: float, d: float) -> CollisionShape3D:
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(w, h, d)
 	cs.shape = bs
-	body.add_child(cs)
-	body.position = Vector3(x, h * 0.5, z)
-	add_child(body)
-
-	obstacles.append(Rect2(Vector2(x, z), Vector2(w, d)))
+	return cs
 
 
 func _ensure_mats() -> void:
@@ -1459,6 +1492,7 @@ func _th_win_span(ctx: Dictionary, ext_xf: Array, trim_xf: Array, is_long: bool,
 # 空心教学楼：w 沿长轴（入口在 w=-L/2 一端），v 沿短轴，走廊居中，楼梯在入口同侧尽端
 func _build_teach_hollow(cx: float, cz: float, L: float, W: float, H: float, axis_x: bool, s: float, tint: Color) -> void:
 	_ensure_mats()
+	var vis0: int = get_child_count()
 	nav_floors = 3
 	nav_floor_y = [0.0, 4.7, 9.4]
 	var ctx := {"cx": cx, "cz": cz, "axis_x": axis_x, "s": s, "shapes": []}
@@ -1600,7 +1634,7 @@ func _build_teach_hollow(cx: float, cz: float, L: float, W: float, H: float, axi
 	stairs_spec.append([1, _th_pos(ctx, a_w + RL + 0.8, -LANE, FH), _th_pos(ctx, a_w - 0.8, -LANE, FH * 2.0)])
 
 	# ---- 生成节点 ----
-	var body := StaticBody3D.new()
+	var body = BuildingScript.new() if not GS.edit_mode else StaticBody3D.new()
 	for sh in ctx.shapes:
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
@@ -1608,7 +1642,25 @@ func _build_teach_hollow(cx: float, cz: float, L: float, W: float, H: float, axi
 		cs.shape = bs
 		cs.transform = Transform3D(sh[2], sh[0])
 		body.add_child(cs)
+	if not GS.edit_mode:
+		body.world = self
+		body.kind = "hollow"
+		body.max_hp = 3200.0
+		body.hp = body.max_hp
+		body.score_award = 500
+		body.feed_name = "教学楼"
+		var fw: float = L if axis_x else W
+		var fd: float = W if axis_x else L
+		body.footprint = Rect2(Vector2(cx, cz), Vector2(fw, fd))
+		body.height = H
+		body.tint = tint
+		body.hollow = true
 	add_child(body)
+	if not GS.edit_mode:
+		for k in range(vis0, get_child_count()):
+			if get_child(k) != body:
+				body.visuals.append(get_child(k))
+		buildings.append(body)
 	var brick := Mats.pbr("Concrete016", 0.9, tint * 1.05, 1.6)
 	var plaster := Mats.flat(Color(0.84, 0.82, 0.76), 0.92)
 	var slab_m := Mats.flat(Color(0.52, 0.51, 0.49), 0.92)
@@ -2269,6 +2321,24 @@ func add_score(v: int) -> void:
 	p_score += v
 
 
+# 爆炸范围伤害：命中范围内的可摧毁建筑（炮弹 / 航弹 / 手雷 / 车栽武器共用）
+func damage_buildings_at(pos: Vector3, radius: float, dmg: float, from = null) -> void:
+	if buildings.is_empty():
+		return
+	var p2 := Vector2(pos.x, pos.z)
+	var any: bool = false
+	for node in buildings:
+		var b = node
+		if not is_instance_valid(b) or b.dead:
+			continue
+		if not b.footprint.grow(radius).has_point(p2):
+			continue
+		b.take_damage(dmg, from)
+		any = true
+	if any:
+		buildings = buildings.filter(func(x): return is_instance_valid(x) and not x.dead)
+
+
 func _spawn_pickup(kind: String, pos: Vector3, drop_from := 0.0) -> void:
 	var p := Pickup.new()
 	p.kind = kind
@@ -2462,7 +2532,7 @@ func _spawn_plane(p_team: int) -> void:
 		# 我方战机停在基地，玩家靠近按 F 登机起飞
 		pl.parked = true
 		var sp: Vector3 = _nav_free_pos(Vector3(b.x + 17.0, 0.0, b.z + 15.0))
-		pl.global_position = Vector3(sp.x, 1.15, sp.z)
+		pl.global_position = Vector3(sp.x, 0.02, sp.z)
 		pl.rotation.y = 0.0
 		pl.home_pos = pl.global_position
 		pl.bombs = 6
