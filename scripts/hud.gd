@@ -229,7 +229,9 @@ func _draw_vitals(vp: Vector2) -> void:
 func _draw_ammo(vp: Vector2) -> void:
 	var w := 292.0
 	var h := 74.0
-	var r := Rect2(vp.x - w - 28.0, vp.y - h - 24.0, w, h)
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	# 触屏模式：弹药条放到底部中央，避开右下角按钮区
+	var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - h - 16.0, w, h) if touch_on else Rect2(vp.x - w - 28.0, vp.y - h - 24.0, w, h)
 	_panel(r)
 	var wcfg: Dictionary = player.cfg()
 	_txt(Vector2(r.position.x + 14.0, r.position.y + 24.0), player.weapon_name(), 14, Color(0.88, 0.93, 0.98), false, font)
@@ -260,7 +262,9 @@ func _draw_vehicle_hud(vp: Vector2) -> void:
 		return
 	var w := 540.0
 	var h := 92.0
-	var r := Rect2(vp.x - w * 0.5, vp.y - h - 26.0, w, h)
+	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
+	# 触屏模式：载具面板移到顶部（进度点下方），把底部让给按钮
+	var r := Rect2(vp.x * 0.5 - w * 0.5, 166.0, w, h) if touch_on else Rect2(vp.x * 0.5 - w * 0.5, vp.y - h - 26.0, w, h)
 	_panel(r)
 	var title := "装甲车" if zh else "APC"
 	var maxhp := 600.0
@@ -277,7 +281,6 @@ func _draw_vehicle_hud(vp: Vector2) -> void:
 	if hp_ratio < 0.25:
 		hc = RED
 	_txt(Vector2(r.position.x + 16.0, r.position.y + 25.0), title, 16, WH, false, font)
-	var touch_on: bool = GS.touch != null and is_instance_valid(GS.touch)
 	_txt(Vector2(r.position.x + 16.0, r.position.y + 48.0), "车体" if zh else "HULL", 11, DIM, false, font)
 	var bw := 150.0
 	draw_rect(Rect2(r.position.x + 16.0, r.position.y + 56.0, bw, 6.0), Color(1, 1, 1, 0.10))
@@ -288,19 +291,19 @@ func _draw_vehicle_hud(vp: Vector2) -> void:
 		var alt_m: int = int(v.global_position.y)
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h   高度 %d m" % [spd_k, alt_m], 14, WH, font)
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), "机炮 就绪   炸弹 ×%d" % int(v.get("bombs")), 14, AMB, font)
-		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火键 机炮   瞄准键 投弹   下车键 降落" if touch_on else "W/S 油门   A/D 转向   鼠标 机头   左键 机炮   右键/空格 投弹   F 降落下车", 11, DIM, true, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火 机炮   投弹 炸弹   下车 降落" if touch_on else "W/S 油门   A/D 转向   鼠标 机头   左键 机炮   右键/空格 投弹   F 降落下车", 11, DIM, true, font)
 	elif v.has_method("is_tank"):
 		var spd2: float = float(v.get("drive_spd")) * 3.6
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h" % int(spd2), 14, WH, font)
 		var shell_t: float = float(v.get("shell_t"))
 		var gun_txt := "主炮 就绪" if shell_t <= 0.0 else "主炮 装填 %.1fs" % shell_t
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), gun_txt, 14, AMB if shell_t <= 0.0 else DIM, font)
-		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 行驶/转向   开火键 主炮   瞄准键 机枪   下车键 下车" if touch_on else "W/S 行驶   A/D 转向   鼠标 瞄准   左键 主炮   右键 机枪   F 下车", 11, DIM, true, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 行驶/转向   开火 主炮   机枪 同轴   刹车 停下   下车 离车" if touch_on else "W/S 行驶   A/D 转向   鼠标 瞄准   左键 主炮   右键 机枪   F 下车", 11, DIM, true, font)
 	else:
 		var spd3: float = v.linear_velocity.length() * 3.6
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 26.0), "速度 %d km/h" % int(spd3), 14, WH, font)
 		_txt_right(Vector2(r.position.x + w - 16.0, r.position.y + 48.0), "机枪 就绪", 14, AMB, font)
-		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火键 机枪   下车键 下车" if touch_on else "W/S 油门   A/D 转向   鼠标 炮塔   左键 机枪   Space 手刹   F 下车", 11, DIM, true, font)
+		_txt(Vector2(r.position.x + w * 0.5, r.position.y + 78.0), "摇杆 油门/转向   开火 机枪   下车 离车" if touch_on else "W/S 油门   A/D 转向   鼠标 炮塔   左键 机枪   Space 手刹   F 下车", 11, DIM, true, font)
 
 
 func _draw_compass(c: Vector2) -> void:
