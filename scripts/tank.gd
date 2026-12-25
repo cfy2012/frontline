@@ -35,6 +35,8 @@ var last_hitter = null
 var drive_spd := 0.0
 var shell_t := 0.0
 var mg_t := 0.0
+const MODEL_PATH := "res://assets/models/tank.glb"
+var _smoke_t := 0.0
 
 
 func _ready() -> void:
@@ -44,9 +46,9 @@ func _ready() -> void:
 	shell_cd = SHELL_CD_ENEMY if team == 1 else SHELL_CD
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(2.9, 2.1, 6.0)
+	bs.size = Vector3(3.2, 2.2, 6.6)
 	cs.shape = bs
-	cs.position = Vector3(0, 1.05, 0)
+	cs.position = Vector3(0, 1.08, 0)
 	add_child(cs)
 	_build_visual()
 
@@ -69,73 +71,90 @@ func on_exit_driver() -> void:
 
 
 func _build_visual() -> void:
-	var base := Color(0.30, 0.36, 0.28) if team == 0 else Color(0.40, 0.31, 0.24)
-	var camo := Mats.pbr("Ground037", 4.0, base, 1.6)
-	var dark := Mats.metal(2.0, Color(0.10, 0.11, 0.10))
-	var steel := Mats.metal(1.2, Color(0.30, 0.32, 0.30))
+	var scene: PackedScene = load(MODEL_PATH) as PackedScene
+	if scene == null:
+		return
+	var model: Node3D = scene.instantiate() as Node3D
+	# 模型原始车头与炮管朝 +Z，转 180° 对齐游戏前进方向（-Z），并横向居中
+	model.rotation.y = PI
+	model.position = Vector3(-0.15, 0.0, 0.0)
 	hull = Node3D.new()
 	add_child(hull)
-	var body := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(2.9, 1.1, 5.8)
-	body.mesh = bm
-	body.material_override = camo
-	body.position = Vector3(0, 1.05, 0)
-	hull.add_child(body)
-	var top := MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(2.3, 0.5, 3.4)
-	top.mesh = tm
-	top.material_override = camo
-	top.position = Vector3(0, 1.75, -0.2)
-	hull.add_child(top)
-	for sx in [-1.36, 1.36]:
-		var tr := MeshInstance3D.new()
-		var tbm := BoxMesh.new()
-		tbm.size = Vector3(0.62, 1.2, 6.2)
-		tr.mesh = tbm
-		tr.material_override = dark
-		tr.position = Vector3(sx, 0.62, 0)
-		hull.add_child(tr)
-		for k in range(5):
-			var wh := MeshInstance3D.new()
-			var wc := CylinderMesh.new()
-			wc.top_radius = 0.42
-			wc.bottom_radius = 0.42
-			wc.height = 0.68
-			wh.mesh = wc
-			wh.material_override = steel
-			wh.rotation.z = PI * 0.5
-			wh.position = Vector3(sx, 0.5, -2.2 + k * 1.1)
-			hull.add_child(wh)
+	hull.add_child(model)
+	_tint_model(model)
+	# 炮塔枢轴：把 turret / turret2 从模型里摘出来，挂到独立枢轴上绕竖轴旋转
+	var pivot_local := Vector3(0.0, 1.62, 0.03)
+	var pivot_pos: Vector3 = model.transform * pivot_local
 	turret = Node3D.new()
-	turret.position = Vector3(0, 2.0, -0.1)
 	hull.add_child(turret)
-	var tt := MeshInstance3D.new()
-	var ttm := BoxMesh.new()
-	ttm.size = Vector3(1.9, 0.75, 2.5)
-	tt.mesh = ttm
-	tt.material_override = camo
-	tt.position = Vector3(0, 0.35, 0)
-	turret.add_child(tt)
-	var barrel := MeshInstance3D.new()
-	var brm := CylinderMesh.new()
-	brm.top_radius = 0.12
-	brm.bottom_radius = 0.16
-	brm.height = 3.6
-	barrel.mesh = brm
-	barrel.material_override = steel
-	barrel.rotation.x = PI * 0.5
-	barrel.position = Vector3(0, 0.42, -2.9)
-	turret.add_child(barrel)
+	turret.position = pivot_pos
+	var src_parent: Node = model.find_child("light-tank", true, false)
+	if src_parent != null:
+		for nm in ["turret", "turret2"]:
+			var mi := src_parent.find_child(nm, false, false) as Node3D
+			if mi == null:
+				continue
+			var gt: Transform3D = model.transform * mi.transform
+			src_parent.remove_child(mi)
+			turret.add_child(mi)
+			mi.transform = turret.transform.affine_inverse() * gt
 	muzzle = Node3D.new()
-	muzzle.position = Vector3(0, 0.42, -4.8)
+	# 炮口相对炮塔枢轴的偏移（模型炮管尖端换算后）
+	muzzle.position = Vector3(0.0, 0.20, -3.86)
 	turret.add_child(muzzle)
 	muzzle_light = OmniLight3D.new()
 	muzzle_light.light_color = Color(1.0, 0.72, 0.35)
 	muzzle_light.light_energy = 0.0
-	muzzle_light.omni_range = 12.0
+	muzzle_light.omni_range = 14.0
 	muzzle.add_child(muzzle_light)
+
+
+# 阵营涂装：只改车体漆面材质，钢件 / 履带保持原色
+func _tint_model(root: Node) -> void:
+	var paint := Color(0.27, 0.34, 0.26) if team == 0 else Color(0.42, 0.33, 0.24)
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(si)
+			if mat is BaseMaterial3D:
+				var mn := String(mat.resource_name).to_lower()
+				if mn.find("sand") >= 0 or mn == "paint" or mn == "grass":
+					var dm := mat.duplicate() as BaseMaterial3D
+					dm.albedo_color = Color(paint.r, paint.g, paint.b, dm.albedo_color.a)
+					dm.roughness = 0.78
+					dm.metallic = 0.12
+					mi.set_surface_override_material(si, dm)
+
+
+func _spawn_smoke() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var p := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 8
+	sm.rings = 4
+	p.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.08, 0.08, 0.08, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p.material_override = m
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.scale = Vector3.ONE * randf_range(0.7, 1.2)
+	parent.add_child(p)
+	p.global_position = global_position + Vector3(randf_range(-0.3, 0.3), 1.9, randf_range(0.6, 1.5))
+	var tw := p.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(p, "position", p.position + Vector3(randf_range(-0.8, 0.8), 3.4, randf_range(0.8, 2.0)), 1.1)
+	tw.tween_property(p, "scale", Vector3.ONE * 2.6, 1.1)
+	tw.set_parallel(false)
+	tw.tween_interval(0.1)
+	tw.tween_callback(p.queue_free)
 
 
 func _physics_process(delta: float) -> void:
@@ -145,6 +164,12 @@ func _physics_process(delta: float) -> void:
 		flash_t -= delta
 		if muzzle_light != null:
 			muzzle_light.light_energy = maxf(flash_t * 40.0, 0.0)
+	# 战损冒烟：血量低于一半开始拖烟，越低越浓
+	if hp < MAX_HP * 0.5:
+		_smoke_t -= delta
+		if _smoke_t <= 0.0:
+			_smoke_t = 0.2 if hp < MAX_HP * 0.25 else 0.42
+			_spawn_smoke()
 	if driver != null and is_instance_valid(driver):
 		_pilot(delta)
 		return
@@ -438,6 +463,8 @@ func _splash(tp: Vector3, dir: Vector3, killer) -> void:
 		var dp: float = p.global_position.distance_to(tp)
 		if dp < SHELL_R:
 			p.take_damage(55.0 * (1.0 - dp / SHELL_R * 0.5), killer, dir)
+	if world != null and world.has_method("damage_buildings_at"):
+		world.damage_buildings_at(tp, SHELL_R + 1.2, 180.0, killer)
 
 
 func _blast(pos: Vector3) -> void:
