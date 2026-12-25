@@ -114,6 +114,27 @@ func _fill_rect(f: int, r: Rect2, pad: float, val := 1) -> void:
 			blocked[row + cx] = val
 
 
+# 建筑被摧毁后动态开路：把矩形覆盖到的第 f 层格子恢复为可通行
+func open_rect(f: int, r: Rect2, pad: float = 0.0) -> void:
+	if f < 0 or f >= floors:
+		return
+	_fill_rect(f, r, pad, 0)
+
+
+# 整栋楼塌成废墟：从第 f 层起全部封死（不复存在）
+func seal_above(f: int) -> void:
+	var all := Rect2(0.0, 0.0, float(size) * 2.0, float(size) * 2.0)
+	for fl in range(maxi(f, 0), floors):
+		_fill_rect(fl, all, 0.0, 1)
+
+
+# 地形改动后清掉缓存：comp 清空后 find_path 会跳过多连通区比较，直接走格子搜索
+func invalidate_nav() -> void:
+	comp = PackedInt32Array()
+	_cache_goal = -1
+	_cache_path.clear()
+
+
 func floor_at(y: float) -> int:
 	if floors <= 1:
 		return 0
