@@ -70,3 +70,7 @@ func _explode() -> void:
 	for v in get_tree().get_nodes_in_group("vehicles"):
 		if is_instance_valid(v) and not v.dead and v.global_position.distance_to(pos) < 7.0:
 			v.take_damage(220.0)
+	# 手雷对建筑：只有贴墙才炸得动
+	var wref = root if root != null else get_parent()
+	if wref != null and wref.has_method("damage_buildings_at"):
+		wref.damage_buildings_at(pos, 2.5, 170.0, owner_node)
