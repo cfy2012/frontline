@@ -3,8 +3,8 @@ extends StaticBody3D
 
 const MAX_HP := 260.0
 const SPEED := 27.0
-const ORBIT_ALT := 50.0
-const ATTACK_ALT := 34.0
+const ORBIT_ALT := 82.0
+const ATTACK_ALT := 48.0
 const ATTACK_R := 10.0
 const FLY_MIN := 19.0
 const FLY_MAX := 48.0
@@ -33,6 +33,9 @@ var dropped := false
 var dir := Vector3(0, 0, -1)
 var body: Node3D
 var last_hitter = null
+var ai_state := "sortie"      # parked / takeoff / sortie / return
+var auto_t := 0.0             # 停放多久后自动起飞
+var sortie_t := 64.0          # 巡航多久后返航
 const MODEL_PATH := "res://assets/models/fighter.glb"
 var _prop_anim: AnimationPlayer = null
 
@@ -56,11 +59,18 @@ func is_aircraft() -> bool:
 
 
 func can_exit() -> bool:
-	return parked or global_position.y < 9.0
+	if parked:
+		return true
+	if global_position.y >= 7.0:
+		return false
+	if world != null and world.has_method("is_water_point") and world.is_water_point(global_position):
+		return false
+	return true
 
 
 func on_enter_driver(d) -> void:
 	parked = false
+	ai_state = "sortie"
 	fly_speed = 24.0
 	mg_t = 0.0
 	bomb_t = 0.0
@@ -74,8 +84,13 @@ func on_enter_driver(d) -> void:
 
 func on_exit_driver() -> void:
 	parked = true
+	ai_state = "parked"
+	auto_t = 22.0
 	fly_speed = 0.0
-	global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, 0.02, global_position.z))
+	var gy: float = 0.02
+	if world != null and world.has_method("ground_height_at") and not (world.has_method("is_water_point") and world.is_water_point(global_position)):
+		gy = world.ground_height_at(global_position) + 0.02
+	global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, gy, global_position.z))
 	if body != null:
 		body.rotation.z = 0.0
 	roll_vis = 0.0
@@ -143,6 +158,8 @@ func _physics_process(delta: float) -> void:
 		_pilot(delta)
 		return
 	if parked:
+		if driver == null:
+			_ai_fly(delta)
 		return
 	_ai_fly(delta)
 
@@ -174,17 +191,47 @@ func _pilot(delta: float) -> void:
 		drv.pitch = clampf(drv.pitch, -1.15, 0.95)
 	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
 	var np: Vector3 = global_position + fwd * fly_speed * delta
-	# 触地保护：贴地自动拉起
-	if np.y < 1.6:
-		np.y = 1.6
-		if drv.pitch < 0.03:
-			drv.pitch = 0.03
+	var lim: float = 560.0
+	if world != null and world.get("map_half") != null:
+		lim = float(world.map_half) - 40.0
 	# 出界折返
-	var over: bool = absf(np.x) > 570.0 or absf(np.z) > 570.0
+	var over: bool = absf(np.x) > lim or absf(np.z) > lim
 	if over:
-		np.x = clampf(np.x, -570.0, 570.0)
-		np.z = clampf(np.z, -570.0, 570.0)
+		np.x = clampf(np.x, -lim, lim)
+		np.z = clampf(np.z, -lim, lim)
 		drv.yaw = lerp_angle(drv.yaw, atan2(np.x, np.z), clampf(delta * 2.0, 0.0, 1.0))
+	# 撞楼检测：机头前向射线，碰到建筑/地形直接坠毁
+	var ray_from: Vector3 = global_position + Vector3(0.0, 1.3, 0.0)
+	var ray_to: Vector3 = np + Vector3(0.0, 1.3, 0.0)
+	var rq := PhysicsRayQueryParameters3D.create(ray_from, ray_to)
+	rq.exclude = [get_rid(), drv.get_rid() if drv is CollisionObject3D else get_rid()]
+	rq.collision_mask = 1
+	var rhit := get_world_3d().direct_space_state.intersect_ray(rq)
+	if not rhit.is_empty():
+		var hcol = rhit.get("collider")
+		if hcol != null and not hcol.is_in_group("soldiers") and not (hcol.has_method("is_aircraft")):
+			_crash(rhit.get("position"))
+			return
+	# 接地判断：可缓降着陆，否则坠毁
+	var gy: float = 0.0
+	var over_water := false
+	if world != null and world.has_method("ground_height_at"):
+		gy = world.ground_height_at(np)
+		over_water = world.is_water_point(np)
+	if np.y <= gy + 1.32:
+		if over_water:
+			global_position = np
+			_crash(np)
+			return
+		if drv.pitch >= -0.34 and drv.pitch <= 0.06 and fly_speed <= 42.0:
+			np.y = gy + 0.02
+			global_position = np
+			rotation = Vector3(0.0, drv.yaw, 0.0)
+			_land_parked()
+			return
+		global_position = np
+		_crash(Vector3(np.x, gy, np.z))
+		return
 	global_position = np
 	# 机身姿态
 	var look_p: Vector3 = global_position + _aim_dir(drv.yaw, drv.pitch)
@@ -217,6 +264,57 @@ func _pilot(delta: float) -> void:
 			_pilot_bomb(drv)
 		elif world != null:
 			world.feed_msg("炸弹已用尽")
+
+func _land_parked() -> void:
+	parked = true
+	ai_state = "parked"
+	auto_t = 26.0
+	fly_speed = 0.0
+	roll_vis = 0.0
+	if body != null:
+		body.rotation.z = 0.0
+	if bombs < 6:
+		bombs = 6
+	if driver is Player:
+		driver.pitch = 0.0
+	if world != null:
+		world.feed_msg("战机已降落  按 F 下机")
+
+
+func _crash(pos: Vector3) -> void:
+	if dead:
+		return
+	dead = true
+	collision_layer = 0
+	remove_from_group("planes")
+	var drv = driver
+	driver = null
+	if drv != null and is_instance_valid(drv):
+		if drv.has_method("exit_vehicle"):
+			drv.exit_vehicle(true)
+		if drv.has_method("take_damage"):
+			drv.take_damage(9999.0, null, Vector3.DOWN)
+	_blast(pos)
+	if world != null:
+		if world.has_method("_boom"):
+			world._boom(pos, 22.0)
+			world._boom(pos + Vector3(5, 0, 3), 14.0)
+			world._boom(pos + Vector3(-5, 0, -3), 14.0)
+		for node in get_tree().get_nodes_in_group("soldiers"):
+			var s = node
+			if is_instance_valid(s) and not s.dead and s.global_position.distance_to(pos) < 15.0:
+				s.take_damage(220.0 * (1.0 - s.global_position.distance_to(pos) / 22.0), self, Vector3.DOWN)
+		for grp in ["vehicles", "tanks"]:
+			for v in get_tree().get_nodes_in_group(grp):
+				if is_instance_valid(v) and not v.dead and v.global_position.distance_to(pos) < 14.0:
+					v.take_damage(260.0, self)
+		if world.has_method("damage_buildings_at"):
+			world.damage_buildings_at(pos, 16.0, 900.0, self)
+		world.feed_msg("我方战机坠毁" if team == 0 else "敌方战机坠毁")
+	var tw := create_tween()
+	tw.tween_interval(0.15)
+	tw.tween_callback(queue_free)
+
 
 func _aim_dir(yaw_v: float, pitch_v: float) -> Vector3:
 	return Vector3(-sin(yaw_v) * cos(pitch_v), sin(pitch_v), -cos(yaw_v) * cos(pitch_v)).normalized()
@@ -310,14 +408,130 @@ func _orbit_dir() -> Vector3:
 	return (tangent + radial * corr * 1.4).normalized()
 
 
+func _ai_forward_hit(dist: float) -> float:
+	var f: Vector3 = dir.normalized()
+	var from: Vector3 = global_position + Vector3(0.0, 0.6, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(from, from + f * dist)
+	q.exclude = [get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return 0.0
+	var col = hit.get("collider")
+	if col == null or col.is_in_group("soldiers"):
+		return 0.0
+	return global_position.distance_to(hit.get("position"))
+
+
+func _turn_to(t: Vector3, k: float) -> Vector3:
+	if Vector2(t.x, t.z).length() < 0.001:
+		return dir
+	var ty: float = atan2(t.x, t.z)
+	var cy: float = atan2(dir.x, dir.z)
+	cy = cy + wrapf(ty - cy, -PI, PI) * clampf(k, 0.0, 1.0)
+	return Vector3(sin(cy), 0.0, cos(cy))
+
+
+func _ai_land() -> void:
+	parked = true
+	ai_state = "parked"
+	auto_t = 18.0 + randf() * 12.0
+	fly_speed = 0.0
+	if bombs < 6:
+		bombs = 6
+	if world != null:
+		world.feed_msg("我方战机降落机场休整" if team == 0 else "敌方战机返场降落")
+
+
 func _ai_fly(delta: float) -> void:
+	if world == null:
+		return
 	if obj == Vector3.ZERO:
 		obj = Vector3(world.cap_pos.x, 0.0, world.cap_pos.z)
+	var home: Vector3 = home_pos
+	if ai_state == "parked":
+		parked = true
+		auto_t -= delta
+		if world.get("cap_pos") != null:
+			obj = Vector3(world.cap_pos.x, 0.0, world.cap_pos.z)
+		if auto_t <= 0.0:
+			parked = false
+			ai_state = "takeoff"
+			dir = Vector3(0.0, 0.0, -1.0 if team == 0 else 1.0)
+			rotation = Vector3(0.0, atan2(-dir.x, -dir.z), 0.0)
+			fly_speed = 18.0
+			bombs = 6
+			if world != null:
+				world.feed_msg("我方战机起飞巡逻" if team == 0 else "敌方战机起飞")
+		return
+	if ai_state == "takeoff":
+		fly_speed = minf(FLY_MAX, fly_speed + 15.0 * delta)
+		var hh: float = _ai_forward_hit(26.0)
+		if hh > 0.0 and hh < 24.0:
+			# 滑跑方向被挡：提前拉起
+			global_position.y = minf(40.0, global_position.y + 12.0 * delta)
+		var nxt: Vector3 = global_position + dir * fly_speed * delta
+		nxt.y = minf(46.0, global_position.y + (4.0 + fly_speed * 0.22) * delta)
+		global_position = nxt
+		look_at(global_position + dir, Vector3.UP)
+		if global_position.y >= 30.0:
+			ai_state = "sortie"
+			sortie_t = 58.0 + randf() * 16.0
+		return
+	if ai_state == "return":
+		sortie_t = 58.0 + randf() * 10.0
+		var to_h: Vector3 = Vector3(home.x - global_position.x, 0.0, home.z - global_position.z)
+		var dist_h: float = to_h.length()
+		# 先飞到跑道外端对准，再沿跑道进近
+		var app: Vector3 = Vector3(home.x, 0.0, home.z - 62.0) if team == 0 else Vector3(home.x, 0.0, home.z + 62.0)
+		var to_app: Vector3 = Vector3(app.x - global_position.x, 0.0, app.z - global_position.z)
+		var approach: bool = to_app.length() > 24.0 and dist_h > 44.0
+		var want_alt: float = 0.0
+		if approach:
+			dir = _turn_to(to_app, delta * 1.7)
+			want_alt = clampf(global_position.y, 34.0, ORBIT_ALT)
+		else:
+			dir = _turn_to(to_h, delta * 2.6)
+			want_alt = clampf((dist_h - 8.0) * 0.55, 0.0, ORBIT_ALT)
+		global_position.y = move_toward(global_position.y, want_alt, 12.0 * delta)
+		if global_position.y < 22.0:
+			fly_speed = maxf(FLY_MIN * 0.72, fly_speed - 5.0 * delta)
+		else:
+			fly_speed = clampf(fly_speed, FLY_MIN, 32.0)
+		var np2: Vector3 = global_position + dir * fly_speed * delta
+		np2.y = global_position.y
+		var gy: float = 0.0
+		if world.has_method("ground_height_at"):
+			gy = world.ground_height_at(np2)
+		if np2.y <= gy + 0.9:
+			var on_rwy: bool = Vector2(np2.x - home.x, np2.z - home.z).length() < 34.0 and not (world.has_method("is_water_point") and world.is_water_point(np2))
+			if on_rwy:
+				np2.y = gy + 0.02
+				global_position = np2
+				rotation = Vector3(0.0, atan2(-dir.x, -dir.z), 0.0)
+				_ai_land()
+				return
+			np2.y = gy + 0.35
+		var fh: float = _ai_forward_hit(18.0)
+		if fh > 0.0 and fh < 12.0:
+			np2.y += 8.0 * delta
+		global_position = np2
+		look_at(global_position + dir, Vector3.UP)
+		return
+	# ---------- sortie：巡逻 + 对地攻击 ----------
+	sortie_t -= delta
+	if sortie_t <= 0.0 and not attacking:
+		attacking = false
+		ai_state = "return"
+		fly_speed = maxf(fly_speed, FLY_MIN)
+		if world != null:
+			world.feed_msg("我方战机返航" if team == 0 else "敌方战机返航")
+		return
 	attack_cd -= delta
 	if not attacking and attack_cd <= 0.0:
 		_begin_attack()
 	var desired := Vector3.ZERO
-	var want_alt := ORBIT_ALT
+	var want_alt: float = ORBIT_ALT
 	if attacking and has_target:
 		var to: Vector3 = target_pos - global_position
 		to.y = 0.0
@@ -336,17 +550,31 @@ func _ai_fly(delta: float) -> void:
 	else:
 		desired = _orbit_dir()
 	var k: float = clampf(delta * 1.6, 0.0, 1.0)
-	dir = dir.slerp(desired, k)
+	dir = _turn_to(desired, k)
 	dir.y = 0.0
 	if dir.length() < 0.01:
 		dir = Vector3(0.0, 0.0, -1.0)
 	dir = dir.normalized()
-	var ny: float = move_toward(global_position.y, want_alt, 14.0 * delta)
+	# 前方楼群避障：提前爬升，太近来不及就直接撞毁
+	var fh2: float = _ai_forward_hit(34.0)
+	if fh2 > 0.0:
+		if fh2 < 13.0 and global_position.y < 58.0:
+			_crash(Vector3(global_position.x + dir.x * fh2, global_position.y, global_position.z + dir.z * fh2))
+			return
+		want_alt = maxf(want_alt, global_position.y + 16.0)
+		# 同时也向侧向让开
+		dir = dir.rotated(Vector3.UP, (0.9 if team == 0 else -0.9) * delta)
+	var ny: float = move_toward(global_position.y, want_alt, 16.0 * delta)
 	global_position += dir * SPEED * delta
 	global_position.y = ny
-	if global_position.distance_to(obj) > 260.0 and not attacking:
-		var back: Vector3 = obj - global_position
-		back.y = 0.0
+	# 出界拉回据点方向
+	var lim2: float = 560.0
+	if world.get("map_half") != null:
+		lim2 = float(world.map_half) - 50.0
+	global_position.x = clampf(global_position.x, -lim2, lim2)
+	global_position.z = clampf(global_position.z, -lim2, lim2)
+	if global_position.distance_to(Vector3(obj.x, global_position.y, obj.z)) > 240.0 and not attacking:
+		var back: Vector3 = Vector3(obj.x - global_position.x, 0.0, obj.z - global_position.z)
 		if back.length() > 0.5:
 			dir = (dir + back.normalized() * 0.6).normalized()
 	look_at(global_position + dir, Vector3.UP)
@@ -405,11 +633,6 @@ func _begin_attack() -> void:
 	has_target = true
 	dropped = false
 	attacking = true
-	if world != null and randf() < 0.5:
-		var rel: Vector3 = global_position - target_pos
-		rel.y = 0.0
-		if rel.length() < 40.0:
-			global_position += rel.normalized() * 30.0
 
 
 func _strike() -> void:

@@ -1,11 +1,51 @@
 class_name Maps
 
 
-const ORDER := ["songnan", "oldtown", "harbor"]
+const ORDER := ["harbin", "songnan", "oldtown", "harbor"]
 
 
 static func def(id: String) -> Dictionary:
 	match id:
+		"harbin":
+			return {
+				"id": "harbin",
+				"name": "哈尔滨战役",
+				"sub": "城市纵深 · 九段拉锯 · 跨江大桥 · 可炸桥 · 黄昏",
+				"size": 1920.0,
+				"bare": true,
+				"gen": "harbin",
+				"river": {"z0": 250.0, "z1": 570.0, "y": -3.4, "main_x": 241.6, "main_w": 26.0, "alt_x": 430.0, "alt_w": 12.0},
+				"ally": Vector3(241.6, 0.2, 905),
+				"enemy": Vector3(241.6, 0.05, -900),
+				"ally_yaw": 0.0,
+				"enemy_max": 10,
+				"sectors": [
+					[Vector3(241.6, 0, 840), 13.0, "雅园小区"],
+					[Vector3(241.6, 0, 650), 12.0, "大桥南引道"],
+					[Vector3(241.6, 0, 594), 14.0, "跨江大桥·南桥头"],
+					[Vector3(241.6, 0, 200), 15.0, "大转盘"],
+					[Vector3(241.6, 0, 100), 11.0, "松南学校·校门"],
+					[Vector3(282.6, 0, -92), 10.0, "松南学校·教学楼"],
+					[Vector3(241.6, 0, -330), 15.0, "星光耀广场"],
+					[Vector3(241.6, 0, -600), 16.0, "中央大街"],
+					[Vector3(241.6, 0, -830), 16.0, "防洪纪念塔"],
+				],
+				"campus": false,
+				"skyline": false,
+				"ally_air": Vector3(330.0, 0.0, 858.0),
+				"enemy_air": Vector3(140.0, 0.0, -868.0),
+				"sky": [Color(0.10, 0.15, 0.29), Color(0.78, 0.58, 0.44), Color(0.24, 0.20, 0.18)],
+				"fog": Color(0.56, 0.54, 0.58),
+				"fog_density": 0.00022,
+				"sun_rot": Vector3(-22.0, -42.0, 0.0),
+				"sun_color": Color(1.0, 0.82, 0.62),
+				"sun_energy": 2.5,
+				"ambient": 0.36,
+				"exposure": 1.05,
+				"saturation": 1.14,
+				"ground": ["Asphalt033", 0.08, Color(0.52, 0.51, 0.50)],
+				"vehicles": [Vector3(205.0, 1.0, 892.0), Vector3(278.0, 1.0, 892.0)],
+			}
 		"oldtown":
 			return {
 				"id": "oldtown",

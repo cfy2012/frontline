@@ -5,7 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 		<meta name="theme-color" content="#0e1114">
 	<title>FRONTLINE — 校园城区攻防战</title>
-	<meta name="description" content="基于 Godot 4.8 的第一人称据点攻防游戏：三张可轮换地图、六把可切换武器、可驾驶载具、补给空投与自建地图编辑器。">
+	<meta name="description" content="基于 Godot 4.8 的第一人称据点攻防游戏：四张可轮换地图、六把可切换武器、坦克装甲车与战机、可炸跨江大桥、敌方反推拉锯与自建地图编辑器。">
 	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' fill='%23d2a24e' transform='rotate(45 8 8)'/%3E%3C/svg%3E">
 	<link rel="stylesheet" href="assets/style.css">
 </head>
@@ -36,15 +36,15 @@
 		<div class="hero-content">
 			<p class="hero-eyebrow">Godot 4.8 · 第一人称据点攻防</p>
 			<h1 class="hero-title">FRONTLINE</h1>
-			<p class="hero-sub">沿校园、老城与港口三条战线推进，逐栋建筑争夺据点。武器、载具、补给与手雷全部就位，开局即可投入交火。</p>
+			<p class="hero-sub">从雅园出发，打过跨江大桥、松南校园与中央大街，一路推到防洪纪念塔。楼能进、桥能炸、车能开、飞机能飞，武器、载具、补给与手雷全部就位，开局即可投入交火。</p>
 			<div class="hero-actions">
 				<a class="btn btn-solid btn-lg" href="web/index.html">进入战场</a>
 				<a class="btn btn-outline btn-lg" href="#maps">浏览地图</a>
 			</div>
 			<ul class="hero-stats">
-				<li><strong>3</strong><span>轮换地图</span></li>
+				<li><strong>4</strong><span>轮换地图</span></li>
 				<li><strong>6</strong><span>可切换武器</span></li>
-				<li><strong>2</strong><span>可驾驶载具</span></li>
+				<li><strong>3</strong><span>可驾驶载具</span></li>
 				<li><strong>1</strong><span>自建地图编辑器</span></li>
 			</ul>
 		</div>
@@ -53,19 +53,26 @@
 
 	<section class="band">
 		<div class="band-inner">
-			<span>链式据点争夺</span><i></i>
+			<span>九段拉锯据点</span><i></i>
 			<span>战场补给与空投</span><i></i>
 			<span>掩体与植被遮挡</span><i></i>
-			<span>回合积分结算</span>
+			<span>可炸跨江大桥</span>
 		</div>
 	</section>
 
 	<section class="section" id="maps">
 		<div class="section-head reveal">
-			<h2>三条战线</h2>
+			<h2>四条战线</h2>
 			<p>每张地图都有独立的出生点、据点链与建筑布局，攻防节奏随地形变化。</p>
 		</div>
 		<div class="card-grid cols-3">
+			<article class="card reveal">
+				<div class="card-media"><img src="assets/img/aerial.jpg" alt="哈尔滨城市战线俯瞰"></div>
+				<div class="card-body">
+					<h3>哈尔滨战役</h3>
+					<p>城市纵深大地图：雅园、跨江大桥、大转盘、松南校园、星光耀、中央大街到防洪纪念塔，九个据点连成一线。大桥可开车通过也可炸断，敌方能占点反推战线。</p>
+				</div>
+			</article>
 			<article class="card reveal">
 				<div class="card-media"><img src="assets/img/hero.jpg" alt="校园城区俯瞰"></div>
 				<div class="card-body">
@@ -99,7 +106,7 @@
 			<article class="tile reveal">
 				<div class="tile-ic">◈</div>
 				<h3>链式据点攻防</h3>
-				<p>沿据点链依次推进，圈内兵力决定占领进度；己方据点失守则会持续承压。</p>
+				<p>沿据点链依次推进，圈内兵力决定占领进度；敌方占稳据点会反推战线，需要回防夺回。</p>
 			</article>
 			<article class="tile reveal">
 				<div class="tile-ic">▰</div>
@@ -109,7 +116,7 @@
 			<article class="tile reveal">
 				<div class="tile-ic">▲</div>
 				<h3>可驾驶载具</h3>
-				<p>载具配有车体血条与车载机枪，低重心设定减少翻车，可在据点间快速转移。</p>
+				<p>坦克、越野车与战机均可驾驶：坦克有主炮与同轴机枪，战机有机炮与航空炸弹，可降落补给；AI 也会自行起飞巡航并返场。</p>
 			</article>
 			<article class="tile reveal">
 				<div class="tile-ic">✚</div>
@@ -119,7 +126,7 @@
 			<article class="tile reveal">
 				<div class="tile-ic">●</div>
 				<h3>手雷与投掷物</h3>
-				<p>抛物线投掷，落地溅射伤敌与载具，用于清理掩体后目标。</p>
+				<p>抛物线投掷，落地溅射伤敌与载具，还能炸毁建筑与桥面。</p>
 			</article>
 			<article class="tile reveal">
 				<div class="tile-ic">✎</div>

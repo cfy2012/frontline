@@ -4,6 +4,13 @@ const PlaneScript := preload("res://scripts/plane.gd")
 const BuildingScript := preload("res://scripts/building.gd")
 
 const MAP := 1200.0
+var map_size := 1200.0
+var map_half := 600.0
+var map_bare := false
+var river_cfg: Dictionary = {}
+var bridge_segs: Array = []
+var enemy_hold_t := 0.0
+var enemy_hold_warned := false
 const LEVEL := "res://scenes/level.tscn"
 const ENEMY_SPAWN := Vector3(242, 0.05, -132)
 const ALLY_SPAWN := Vector3(176, 0.05, 132)
@@ -199,6 +206,10 @@ func _ready() -> void:
 	enemy_spawn = map_def.get("enemy", enemy_spawn)
 	ally_yaw = float(map_def.get("ally_yaw", 0.0))
 	enemy_cap = int(map_def.get("enemy_max", ENEMY_MAX))
+	map_size = float(map_def.get("size", MAP))
+	map_half = map_size * 0.5
+	map_bare = bool(map_def.get("bare", false))
+	river_cfg = map_def.get("river", {})
 	sectors.clear()
 	for sd in map_def.get("sectors", []):
 		var sp: Vector3
@@ -212,14 +223,19 @@ func _ready() -> void:
 	_setup_audio()
 	_build_ground()
 	var i := 0
-	for b in BLOCKS:
-		if map_def.get("only_old", false) and i > 34:
-			break
-		_add_block(b, i)
-		i += 1
-	for p in PROPS:
-		_add_prop(p[0], p[1], p[2])
-	if map_def.get("campus", false):
+	if not map_bare:
+		for b in BLOCKS:
+			if map_def.get("only_old", false) and i > 34:
+				break
+			_add_block(b, i)
+			i += 1
+		for p in PROPS:
+			_add_prop(p[0], p[1], p[2])
+	if map_def.get("gen", "") == "harbin":
+		_build_harbin_campus_ctx()
+		_build_campus()
+		_build_harbin_city()
+	elif map_def.get("campus", false):
 		_build_dressing()
 		_build_campus()
 		_build_songnan_outskirts()
@@ -237,9 +253,9 @@ func _ready() -> void:
 		i += 1
 	_setup_postfx()
 	apply_quality(GS.quality)
-	if not GS.edit_mode:
+	if not GS.edit_mode and map_def.get("gen", "") != "harbin":
 		_build_sector_cover()
-	nav = NavGrid.new(MAP, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions)
+	nav = NavGrid.new(map_size, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions, map_size <= 1300.0)
 	_ensure_sectors_connected()
 	_spawn_player()
 	if GS.start_weapon > 0:
@@ -262,6 +278,13 @@ func _ready() -> void:
 	_spawn_pickup("med", ally_spawn + Vector3(-4, 0, -2))
 	_spawn_pickup("ammo", cap_pos + Vector3(9, 0, 0))
 	_spawn_pickup("med", cap_pos + Vector3(-9, 0, 0))
+	if map_def.get("gen", "") == "harbin":
+		# 松南教学楼楼内与校园里的补给点
+		_spawn_pickup("ammo", Vector3(262.0, 0.0, -92.0))
+		_spawn_pickup("ammo", Vector3(302.0, 0.0, -92.0))
+		_spawn_pickup("med", Vector3(232.8, 0.0, -102.0))
+		_spawn_pickup("ammo", Vector3(196.0, 0.0, -38.0))
+		_spawn_pickup("med", Vector3(240.0, 0.0, 400.0))
 	if GS.battle_min <= 0.0:
 		time_left = 359999.0
 	else:
@@ -371,13 +394,18 @@ func apply_quality(q: int) -> void:
 
 func _build_ground() -> void:
 	var g: Array = map_def.get("ground", ["Gravel043", 0.05, Color(0.66, 0.63, 0.56)])
+	var ground_mat := Mats.pbr(String(g[0]), float(g[1]), g[2])
+	if not river_cfg.is_empty():
+		_build_river_ground(ground_mat)
+		return
+	var span: float = maxf(1500.0, map_size + 300.0)
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(1500, 1500)
+	pm.size = Vector2(span, span)
 	pm.subdivide_width = 8
 	pm.subdivide_depth = 8
 	mi.mesh = pm
-	mi.material_override = Mats.pbr(String(g[0]), float(g[1]), g[2])
+	mi.material_override = ground_mat
 	add_child(mi)
 
 	if map_def.get("id", "songnan") == "songnan":
@@ -435,9 +463,103 @@ func _build_ground() -> void:
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(1500, 1, 1500)
+	bs.size = Vector3(span, 1, span)
 	cs.shape = bs
 	cs.position.y = -0.5
+	body.add_child(cs)
+	add_child(body)
+
+
+# 大图地面：中间断成河槽，两岸各一块实体地面，河道上方只靠桥面连通
+func _build_river_ground(ground_mat: Material) -> void:
+	var z0: float = float(river_cfg.get("z0", 250.0))
+	var z1: float = float(river_cfg.get("z1", 570.0))
+	var wy: float = float(river_cfg.get("y", -3.4))
+	var main_x: float = float(river_cfg.get("main_x", 241.6))
+	var main_w: float = float(river_cfg.get("main_w", 26.0))
+	var alt_x: float = float(river_cfg.get("alt_x", 430.0))
+	var alt_w: float = float(river_cfg.get("alt_w", 12.0))
+	var ext: float = map_half + 140.0
+	var width: float = map_size + 420.0
+	for bank in [[-ext, z0], [z1, ext]]:
+		var z_lo: float = bank[0]
+		var z_hi: float = bank[1]
+		var depth: float = z_hi - z_lo
+		var cz: float = (z_lo + z_hi) * 0.5
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(width, 1.0, depth)
+		mi.mesh = bm
+		mi.material_override = ground_mat
+		mi.position = Vector3(0, -0.5, cz)
+		add_child(mi)
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(width, 1.0, depth)
+		cs.shape = shape
+		cs.position = Vector3(0, -0.5, cz)
+		body.add_child(cs)
+		add_child(body)
+	var bed := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(width, 0.4, z1 - z0)
+	bed.mesh = bbm
+	bed.material_override = Mats.flat(Color(0.16, 0.17, 0.15), 0.95)
+	bed.position = Vector3(0, wy - 2.6, (z0 + z1) * 0.5)
+	add_child(bed)
+	var bed_body := StaticBody3D.new()
+	var bed_cs := CollisionShape3D.new()
+	var bed_shape := BoxShape3D.new()
+	bed_shape.size = Vector3(width, 0.4, z1 - z0)
+	bed_cs.shape = bed_shape
+	bed_cs.position = Vector3(0, wy - 2.6, (z0 + z1) * 0.5)
+	bed_body.add_child(bed_cs)
+	add_child(bed_body)
+	var water := MeshInstance3D.new()
+	var wm := PlaneMesh.new()
+	wm.size = Vector2(width, z1 - z0)
+	water.mesh = wm
+	water.material_override = Mats.flat(Color(0.07, 0.17, 0.22), 0.06, 0.55)
+	water.position = Vector3(0, wy, (z0 + z1) * 0.5)
+	add_child(water)
+	# 驳岸挡墙：除两座桥的开口外，沿河沿连续封住，防止人和车直接开进江里
+	var stone := Mats.pbr("Concrete034", 0.9, Color(0.52, 0.50, 0.47), 1.6)
+	var gaps := [[main_x - main_w * 0.5 - 1.0, main_x + main_w * 0.5 + 1.0], [alt_x - alt_w * 0.5 - 1.0, alt_x + alt_w * 0.5 + 1.0]]
+	for edge in [z0 - 0.45, z1 + 0.45]:
+		var xs: float = -map_half - 40.0
+		for gp in gaps:
+			if gp[0] > xs:
+				_wall_x(Vector3((xs + gp[0]) * 0.5, 0.0, edge), gp[0] - xs, 1.1, 4.7, stone)
+			xs = gp[1]
+		if xs < map_half + 40.0:
+			_wall_x(Vector3((xs + map_half + 40.0) * 0.5, 0.0, edge), map_half + 40.0 - xs, 1.1, 4.7, stone)
+	# 寻路：江面不可通行，只留两座桥的桥面走廊
+	var zc: float = (z0 + z1) * 0.5
+	var zd: float = z1 - z0 + 2.0
+	var seg_x := [-map_half, main_x - main_w * 0.5, main_x + main_w * 0.5, alt_x - alt_w * 0.5, alt_x + alt_w * 0.5, map_half]
+	for bl in [[seg_x[0], seg_x[1]], [seg_x[2], seg_x[3]], [seg_x[4], seg_x[5]]]:
+		obstacles.append(Rect2(Vector2((bl[0] + bl[1]) * 0.5, zc), Vector2(bl[1] - bl[0], zd)))
+	for rail in [[main_x - main_w * 0.5, zc, 0.7, zd], [main_x + main_w * 0.5, zc, 0.7, zd], [alt_x - alt_w * 0.5, zc, 0.6, zd], [alt_x + alt_w * 0.5, zc, 0.6, zd]]:
+		obstacles.append(Rect2(Vector2(rail[0], rail[1]), Vector2(rail[2], rail[3])))
+
+
+func _wall_x(pos: Vector3, length: float, thick: float, height: float, mat: Material) -> void:
+	if length <= 0.5:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(length, height, thick)
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos + Vector3(0, 0.55 - height * 0.5, 0)
+	add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(length, height, thick)
+	cs.shape = bs
+	cs.position = mi.position
 	body.add_child(cs)
 	add_child(body)
 
@@ -905,7 +1027,8 @@ func _build_dressing() -> void:
 
 
 func _spot_free(x: float, z: float, margin := 1.5) -> bool:
-	if absf(x) > 582.0 or absf(z) > 582.0:
+	var lim: float = map_half - 18.0
+	if absf(x) > lim or absf(z) > lim:
 		return false
 	var p := Vector2(x, z)
 	for r in obstacles:
@@ -992,6 +1115,8 @@ func _build_sector_cover() -> void:
 func _ensure_sectors_connected() -> void:
 	if nav == null or sectors.is_empty() or _cover_nodes.is_empty():
 		return
+	if nav.comp.is_empty():
+		return
 	for attempt in range(sectors.size()):
 		var ac: Vector2i = nav.cell_of(ally_spawn)
 		if not nav.is_free(ac):
@@ -1026,7 +1151,7 @@ func _ensure_sectors_connected() -> void:
 			_cover_obs[sj][0] = int(_cover_obs[sj][0]) - cnt
 			_cover_obs[sj][1] = int(_cover_obs[sj][1]) - cnt
 		_cover_obs[bad] = [lo, lo]
-		nav = NavGrid.new(MAP, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions)
+		nav = NavGrid.new(map_size, 1.6, obstacles, obstacles3, stairs_spec, holes_spec, nav_floors, nav_floor_y, floor_regions, map_size <= 1300.0)
 	print("sector connectivity: cover rings removed but a sector is still cut off")
 
 
@@ -1868,7 +1993,7 @@ func _build_skyline() -> void:
 
 	for i in range(76):
 		var a := (float(i) / 76.0) * TAU + randf_range(-0.05, 0.05)
-		var r := randf_range(MAP * 0.46, MAP * 0.60)
+		var r := randf_range(map_size * 0.46, map_size * 0.60)
 		var hh := randf_range(26.0, 62.0)
 		var ww := randf_range(26.0, 46.0)
 		var dd := randf_range(26.0, 46.0)
@@ -2004,9 +2129,10 @@ func _apply_sector(idx: int) -> void:
 	if dir.length() < 1.0:
 		dir = Vector2(0, 1)
 	dir = dir.normalized()
+	var lim: float = map_half - 15.0
 	var rally := Vector3(cap_pos.x + dir.x * 36.0, 0.2, cap_pos.z + dir.y * 36.0)
-	rally.x = clampf(rally.x, -585.0, 585.0)
-	rally.z = clampf(rally.z, -585.0, 585.0)
+	rally.x = clampf(rally.x, -lim, lim)
+	rally.z = clampf(rally.z, -lim, lim)
 	if player != null:
 		player.spawn_point = rally
 	front_point = rally
@@ -2051,7 +2177,8 @@ func ping_from_player() -> void:
 		var fwd: Vector3 = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
 		p = player.global_position + fwd * 60.0
 	p.y = 0.0
-	if absf(p.x) > 585.0 or absf(p.z) > 585.0:
+	var lim: float = map_half - 15.0
+	if absf(p.x) > lim or absf(p.z) > lim:
 		feed_msg("标记点超出地图范围")
 		return
 	set_ping(p)
@@ -2188,6 +2315,7 @@ func _enemy_base() -> Vector3:
 		d = Vector2(0, -1)
 	d = d.normalized()
 	var base := Vector3(cap_pos.x + d.x * 40.0, 0.05, cap_pos.z + d.y * 40.0)
+	var lim: float = map_half - 15.0
 	var away := Vector2(base.x - ally_spawn.x, base.z - ally_spawn.z)
 	if away.length() < 70.0:
 		var dd := Vector2(enemy_spawn.x - ally_spawn.x, enemy_spawn.z - ally_spawn.z)
@@ -2195,8 +2323,8 @@ func _enemy_base() -> Vector3:
 			dd = Vector2(0, -1)
 		dd = dd.normalized()
 		base = Vector3(ally_spawn.x + dd.x * 70.0, 0.05, ally_spawn.z + dd.y * 70.0)
-	base.x = clampf(base.x, -585.0, 585.0)
-	base.z = clampf(base.z, -585.0, 585.0)
+	base.x = clampf(base.x, -lim, lim)
+	base.z = clampf(base.z, -lim, lim)
 	return _nav_free_pos(base)
 
 
@@ -2205,9 +2333,10 @@ func _ally_base() -> Vector3:
 	if d.length() < 1.0:
 		d = Vector2(0, 1)
 	d = d.normalized()
+	var lim: float = map_half - 15.0
 	var base := Vector3(cap_pos.x + d.x * 50.0, 0.05, cap_pos.z + d.y * 50.0)
-	base.x = clampf(base.x, -585.0, 585.0)
-	base.z = clampf(base.z, -585.0, 585.0)
+	base.x = clampf(base.x, -lim, lim)
+	base.z = clampf(base.z, -lim, lim)
 	return _nav_free_pos(base)
 
 
@@ -2323,6 +2452,7 @@ func add_score(v: int) -> void:
 
 # 爆炸范围伤害：命中范围内的可摧毁建筑（炮弹 / 航弹 / 手雷 / 车栽武器共用）
 func damage_buildings_at(pos: Vector3, radius: float, dmg: float, from = null) -> void:
+	_damage_bridge(pos, radius, dmg, from)
 	if buildings.is_empty():
 		return
 	var p2 := Vector2(pos.x, pos.z)
@@ -2399,6 +2529,9 @@ func _process(delta: float) -> void:
 			won = false
 			return
 	if player != null:
+		if not player.dead and player.in_vehicle == null and player.global_position.y < -1.2:
+			player.take_damage(9999.0, null, Vector3.UP)
+			feed_msg("坠入江中")
 		if player.dead:
 			_apply_deploy()
 		if player.dead and not prev_player_dead:
@@ -2419,8 +2552,11 @@ func _process(delta: float) -> void:
 
 	if cap_prog >= 1.0 and cap_team != 1:
 		cap_team = 1
+		enemy_hold_t = 0.0
+		enemy_hold_warned = false
 		_paint_zone()
 		feed.append("攻占成功：%s" % String(sectors[sector_i][2]))
+		var just_cap := cap_pos
 		captured.append([cap_pos, String(sectors[sector_i][2])])
 		sector_i += 1
 		if sector_i >= sectors.size():
@@ -2429,17 +2565,34 @@ func _process(delta: float) -> void:
 			return
 		_apply_sector(sector_i)
 		add_score(300)
-		_spawn_pickup("ammo", cap_pos + Vector3(9, 0, 0))
-		_spawn_pickup("med", cap_pos + Vector3(-9, 0, 0))
+		_spawn_pickup("ammo", just_cap + Vector3(9, 0, 0))
+		_spawn_pickup("med", just_cap + Vector3(-9, 0, 0))
 		feed.append("下一目标：%s" % String(sectors[sector_i][2]))
 		while feed.size() > 6:
 			feed.pop_front()
 		score_us = tickets_us
 		score_them = float(sectors.size() - sector_i)
 		return
-	elif cap_prog <= -1.0 and cap_team != -1:
-		cap_team = -1
-		_paint_zone()
+	elif cap_prog <= -0.999:
+		if cap_team != -1:
+			cap_team = -1
+			_paint_zone()
+			feed.append("据点被敌方控制：%s" % String(sectors[sector_i][2]))
+		# 敌方占稳后开始反推：守满 9 秒就把战线往我方压一段
+		enemy_hold_t += delta
+		if not enemy_hold_warned and enemy_hold_t > 2.0 and sector_i > 0:
+			enemy_hold_warned = true
+			feed_msg("敌方正在反推前线  回防夺回据点")
+		if enemy_hold_t >= 9.0 and sector_i > 0 and not game_over:
+			_retreat_front()
+			return
+	else:
+		if cap_team == -1:
+			cap_team = 0
+			_paint_zone()
+		enemy_hold_t = maxf(0.0, enemy_hold_t - delta * 2.0)
+		if enemy_hold_t <= 0.0:
+			enemy_hold_warned = false
 
 	score_us = tickets_us
 	score_them = float(sectors.size() - sector_i)
@@ -2521,26 +2674,45 @@ func _spawn_tank(p_team: int) -> void:
 	feed_msg("我方坦克就位" if p_team == 0 else "敌方坦克出动")
 
 
+func _plane_home(p_team: int) -> Vector3:
+	var key := "ally_air" if p_team == 0 else "enemy_air"
+	if map_def.has(key):
+		var hv: Vector3 = map_def[key]
+		return Vector3(hv.x, 0.0, hv.z)
+	if p_team == 0:
+		return Vector3(ally_spawn.x + 17.0, 0.0, ally_spawn.z + 15.0)
+	return Vector3(enemy_spawn.x, 0.0, enemy_spawn.z - 14.0)
+
+
 func _spawn_plane(p_team: int) -> void:
 	var b: Vector3 = ally_spawn if p_team == 0 else enemy_spawn
+	var home: Vector3 = _plane_home(p_team)
 	var pl = PlaneScript.new()
 	pl.team = p_team
 	pl.world = self
 	pl.obj = Vector3(ping_pos.x, 0.0, ping_pos.z) if (p_team == 0 and ping_active) else Vector3(cap_pos.x, 0.0, cap_pos.z)
 	add_child(pl)
 	if p_team == 0:
-		# 我方战机停在基地，玩家靠近按 F 登机起飞
+		# 我方战机停在机场，玩家靠近按 F 登机；没人开时 AI 也会自己起飞巡逻、回机场降落休整
 		pl.parked = true
-		var sp: Vector3 = _nav_free_pos(Vector3(b.x + 17.0, 0.0, b.z + 15.0))
+		var sp: Vector3 = _nav_free_pos(home)
 		pl.global_position = Vector3(sp.x, 0.02, sp.z)
 		pl.rotation.y = 0.0
-		pl.home_pos = pl.global_position
+		pl.home_pos = Vector3(sp.x, 0.02, sp.z)
+		pl.ai_state = "parked"
+		pl.auto_t = 26.0
+		pl.sortie_t = 65.0
 		pl.bombs = 6
-		feed_msg("我方战机已在基地待命（靠近按 F 登机）")
+		feed_msg("我方战机已在机场待命（靠近按 F 登机）")
 	else:
-		pl.global_position = Vector3(b.x + 90.0, 50.0, b.z)
-		pl.alt = 50.0
+		pl.home_pos = Vector3(home.x, 0.02, home.z)
+		pl.global_position = Vector3(home.x, 52.0, home.z + 46.0)
+		pl.rotation.y = PI
+		pl.ai_state = "sortie"
+		pl.sortie_t = 72.0
+		pl.alt = 52.0
 		pl.attack_cd = 4.5
+		pl.bombs = 6
 		feed_msg("敌方战机来袭")
 	planes.append(pl)
 
@@ -2601,6 +2773,998 @@ func _tick_vehicle_respawn() -> void:
 			keep.append(v)
 	vehicles = keep
 
+
+# ================= 大图通用：水 / 桥 / 坠毁 / 拉锯 =================
+
+func map_bound() -> float:
+	return map_half - 15.0
+
+
+func bridge_deck_at(p: Vector3) -> bool:
+	if river_cfg.is_empty():
+		return false
+	var z0: float = float(river_cfg.get("z0", 250.0))
+	var z1: float = float(river_cfg.get("z1", 570.0))
+	if p.z < z0 or p.z > z1:
+		return false
+	var main_x: float = float(river_cfg.get("main_x", 241.6))
+	var main_w: float = float(river_cfg.get("main_w", 26.0))
+	var alt_x: float = float(river_cfg.get("alt_x", 430.0))
+	var alt_w: float = float(river_cfg.get("alt_w", 12.0))
+	if absf(p.x - alt_x) <= alt_w * 0.5 - 0.4:
+		return true
+	if absf(p.x - main_x) <= main_w * 0.5 - 0.8:
+		for s in bridge_segs:
+			if not s.fallen and p.z >= float(s.z0) and p.z <= float(s.z1):
+				return true
+		return false
+	return false
+
+
+func is_water_point(p: Vector3) -> bool:
+	if river_cfg.is_empty():
+		return false
+	var z0: float = float(river_cfg.get("z0", 250.0))
+	var z1: float = float(river_cfg.get("z1", 570.0))
+	if p.z < z0 - 0.5 or p.z > z1 + 0.5:
+		return false
+	return not bridge_deck_at(p)
+
+
+func ground_height_at(p: Vector3) -> float:
+	if is_water_point(p):
+		return float(river_cfg.get("y", -3.4))
+	return 0.0
+
+
+func _boom(pos: Vector3, r: float) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r * 0.30
+	sm.height = r * 0.60
+	sm.radial_segments = 12
+	sm.rings = 6
+	mi.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.62, 0.22)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.48, 0.14)
+	m.emission_energy_multiplier = 3.2
+	mi.material_override = m
+	mi.position = pos + Vector3(0, 1.2, 0)
+	add_child(mi)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(2.6, 2.6, 2.6), 0.42)
+	tw.tween_property(mi, "transparency", 1.0, 0.55)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+func _damage_bridge(pos: Vector3, radius: float, dmg: float, from = null) -> void:
+	if bridge_segs.is_empty():
+		return
+	var main_x: float = float(river_cfg.get("main_x", 241.6))
+	var main_w: float = float(river_cfg.get("main_w", 26.0))
+	if absf(pos.x - main_x) > main_w * 0.5 + radius:
+		return
+	if pos.z < 160.0 or pos.z > 660.0:
+		return
+	for s in bridge_segs:
+		if s.fallen:
+			continue
+		var seg_len: float = float(s.z1) - float(s.z0)
+		if absf(pos.z - float(s.zc)) > seg_len * 0.5 + radius:
+			continue
+		s.hp = float(s.hp) - dmg
+		if float(s.hp) <= 0.0:
+			_collapse_bridge_seg(s, from)
+
+
+func _collapse_bridge_seg(s: Dictionary, from = null) -> void:
+	s.fallen = true
+	var body: StaticBody3D = s.body
+	if body != null and is_instance_valid(body):
+		for ch in body.get_children():
+			if ch is CollisionShape3D:
+				ch.set_deferred("disabled", true)
+	var main_x: float = float(river_cfg.get("main_x", 241.6))
+	var main_w: float = float(river_cfg.get("main_w", 26.0))
+	if nav != null:
+		nav._fill_rect(0, Rect2(Vector2(main_x, float(s.zc)), Vector2(main_w, float(s.z1) - float(s.z0))), 0.0, 1)
+		nav.invalidate_nav()
+	var node: Node3D = s.node
+	if node != null and is_instance_valid(node):
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(node, "position:y", -9.5, 1.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.tween_property(node, "rotation:x", randf_range(-0.55, 0.55), 1.9)
+		tw.tween_property(node, "rotation:z", randf_range(0.25, 0.6) * (1.0 if randf() < 0.5 else -1.0), 1.9)
+		var tw2 := create_tween()
+		tw2.tween_interval(2.1)
+		tw2.tween_callback(func(): node.visible = false)
+	_boom(Vector3(main_x, 0.8, float(s.zc)), 20.0)
+	_boom(Vector3(main_x - 6.0, 0.5, float(s.zc) + 6.0), 12.0)
+	_boom(Vector3(main_x + 6.0, 0.5, float(s.zc) - 5.0), 12.0)
+	feed_msg("桥面被炸塌  跨江大桥中断  可从东侧备用桥绕行")
+	if from == player:
+		add_score(200)
+		feed_msg("炸毁桥面  +200")
+
+
+func _retreat_front() -> void:
+	var lost: String = String(sectors[sector_i][2]) if sector_i < sectors.size() else ""
+	if sector_i > 0 and captured.size() >= sector_i and not captured.is_empty():
+		captured.pop_back()
+	sector_i = maxi(0, sector_i - 1)
+	_apply_sector(sector_i)
+	cap_prog = -0.35
+	cap_team = -1
+	enemy_hold_t = 0.0
+	enemy_hold_warned = false
+	_paint_zone()
+	feed.append("敌方反推得手  我方失去：%s" % lost)
+	feed.append("回防目标：%s" % String(sectors[sector_i][2]))
+	while feed.size() > 6:
+		feed.pop_front()
+	score_them = float(sectors.size() - sector_i)
+
+
+# ================= 哈尔滨战役：城市级大图 =================
+var _hb_i := 300
+var _hb_mats: Dictionary = {}
+
+
+func _hb_add(x: float, z: float, w: float, d: float, h: float, col: Color, tag := "") -> void:
+	var b := [x, z, w, d, h, col]
+	if tag != "":
+		b.append(tag)
+	_hb_i += 1
+	_add_block(b, _hb_i)
+
+
+func _hb_mat(key: String, col: Color, emis := false, energy := 1.4) -> Material:
+	if _hb_mats.has(key):
+		return _hb_mats[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.72
+	if emis:
+		m.emission_enabled = true
+		m.emission = col
+		m.emission_energy_multiplier = energy
+	_hb_mats[key] = m
+	return m
+
+
+func _beam(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
+	var dirv: Vector3 = b - a
+	var d: float = dirv.length()
+	if d < 0.05:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(thick, thick, d)
+	mi.mesh = bm
+	mi.material_override = mat
+	add_child(mi)
+	mi.position = (a + b) * 0.5
+	var upv: Vector3 = Vector3.UP if absf(dirv.normalized().y) < 0.96 else Vector3.RIGHT
+	mi.look_at(b, upv)
+
+
+func _hb_res(p: Vector3, r: float, h: float, mat: Material, axis := Vector3.UP) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = h
+	cm.radial_segments = 16
+	mi.mesh = cm
+	mi.material_override = mat
+	add_child(mi)
+	mi.position = p + Vector3(0, h * 0.5, 0)
+	return mi
+
+
+func _hb_wall(pos: Vector3, length: float, thick: float, height: float, mat: Material) -> void:
+	_wall_x(pos, length, thick, height, mat)
+	obstacles.append(Rect2(Vector2(pos.x, pos.z), Vector2(length, thick + 0.1)))
+
+
+func _hb_car(pos: Vector3, yaw_deg: float, col: Color) -> void:
+	var body := Mats.metal(0.4, col) if col != Color(0, 0, 0, 0) else Mats.metal(0.4, Color(0.30, 0.32, 0.35))
+	var dark := Mats.flat(Color(0.08, 0.09, 0.10), 0.5)
+	var root := Node3D.new()
+	add_child(root)
+	root.position = pos
+	root.rotation.y = deg_to_rad(yaw_deg)
+	var b := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.9, 0.85, 4.4)
+	b.mesh = bm
+	b.material_override = body
+	b.position = Vector3(0, 0.78, 0)
+	root.add_child(b)
+	var c := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.72, 0.62, 2.2)
+	c.mesh = cm
+	c.material_override = Mats.flat(Color(0.12, 0.14, 0.16), 0.35)
+	c.position = Vector3(0, 1.5, 0.15)
+	root.add_child(c)
+	for sx in [-0.92, 0.92]:
+		for sz in [-1.38, 1.38]:
+			var w := MeshInstance3D.new()
+			var wm := CylinderMesh.new()
+			wm.top_radius = 0.36
+			wm.bottom_radius = 0.36
+			wm.height = 0.26
+			wm.radial_segments = 10
+			w.mesh = wm
+			w.material_override = dark
+			w.rotation.z = PI * 0.5
+			w.position = Vector3(sx, 0.36, sz)
+			root.add_child(w)
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(2.0, 1.7, 4.5)
+	cs.shape = bs
+	cs.position = Vector3(0, 0.85, 0)
+	sb.add_child(cs)
+	root.add_child(sb)
+	var ca: float = absf(cos(deg_to_rad(yaw_deg)))
+	var sa: float = absf(sin(deg_to_rad(yaw_deg)))
+	obstacles.append(Rect2(Vector2(pos.x, pos.z), Vector2(ca * 2.1 + sa * 4.6, sa * 2.1 + ca * 4.6)))
+
+
+# 路灯（不挂实时灯，省性能；关键路口用带光的 _lamp）
+func _hb_lamp(pos: Vector3, side: float, mat: Material) -> void:
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.07
+	cm.bottom_radius = 0.11
+	cm.height = 7.6
+	pole.mesh = cm
+	pole.material_override = mat
+	pole.position = pos + Vector3(0, 3.8, 0)
+	add_child(pole)
+	var arm := MeshInstance3D.new()
+	var am := BoxMesh.new()
+	am.size = Vector3(2.0, 0.10, 0.10)
+	arm.mesh = am
+	arm.material_override = mat
+	arm.position = pos + Vector3(side * 1.0, 7.5, 0)
+	add_child(arm)
+	var head := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.8, 0.12, 0.34)
+	head.mesh = hm
+	head.material_override = _hb_mat("lamp_warm", Color(1.0, 0.90, 0.72), true, 2.4)
+	head.position = pos + Vector3(side * 1.9, 7.42, 0)
+	add_child(head)
+
+
+# 红绿灯：灯杆 + 横臂 + 三色灯箱
+func _hb_traffic_light(pos: Vector3, yaw_deg: float) -> void:
+	var mat := Mats.metal(0.4, Color(0.16, 0.17, 0.18))
+	var root := Node3D.new()
+	add_child(root)
+	root.position = pos
+	root.rotation.y = deg_to_rad(yaw_deg)
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.09
+	cm.bottom_radius = 0.12
+	cm.height = 5.8
+	pole.mesh = cm
+	pole.material_override = mat
+	pole.position = Vector3(0, 2.9, 0)
+	root.add_child(pole)
+	var arm := MeshInstance3D.new()
+	var am := BoxMesh.new()
+	am.size = Vector3(0.1, 0.1, 5.2)
+	arm.mesh = am
+	arm.material_override = mat
+	arm.position = Vector3(0, 5.65, 2.4)
+	root.add_child(arm)
+	var box := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.5, 1.5, 0.42)
+	box.mesh = bm
+	box.material_override = Mats.flat(Color(0.05, 0.055, 0.06), 0.6)
+	box.position = Vector3(0, 5.05, 4.8)
+	root.add_child(box)
+	var cols := [["tl_r", Color(1.0, 0.16, 0.12)], ["tl_y", Color(1.0, 0.74, 0.12)], ["tl_g", Color(0.18, 0.92, 0.42)]]
+	for k in range(3):
+		var bulb := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.15
+		sm.height = 0.30
+		sm.radial_segments = 10
+		sm.rings = 5
+		bulb.mesh = sm
+		bulb.material_override = _hb_mat(String(cols[k][0]), cols[k][1], true, 3.0)
+		bulb.position = Vector3(0, 5.52 - k * 0.44, 5.03)
+		root.add_child(bulb)
+
+
+func _hb_road_dashes(z_from: float, z_to: float, x: float, mat: Material, step := 26.0) -> void:
+	var z: float = z_from
+	while z >= z_to:
+		_flat_strip(Vector3(x, 0.034, z), Vector3(0.18, 0.014, 3.4), mat)
+		z -= step
+
+
+func _build_harbin_campus_ctx() -> void:
+	# 体育馆与报告楼（原松南校园固定布景）
+	_hb_add(177.5, -84.9, 94.0, 23.5, 17.0, Color(0.19, 0.20, 0.22), "dark")
+	_hb_add(182.1, 20.2, 54.1, 39.0, 13.0, Color(0.16, 0.32, 0.25))
+	# 校园北侧高层住宅：让出中间松北大道，只在道路两侧排布
+	for tz in [-172.0, -200.0]:
+		for tx in [148.0, 176.0, 204.0, 294.0, 322.0, 350.0]:
+			var hh: float = 88.0 + fmod(absf(sin(tx * 0.7 + tz)), 1.0) * 10.0
+			_hb_add(tx, tz, 22.0, 16.0, hh, Color(0.80, 0.74, 0.62), "tower")
+
+
+func _build_harbin_city() -> void:
+	_hb_roads()
+	_hb_bridge()
+	_hb_yayuan()
+	_hb_approach()
+	_hb_roundabout()
+	_hb_xingguangyao()
+	_hb_central_street()
+	_hb_monument()
+	_hb_airfields()
+	_hb_cover()
+	_hb_greenery()
+
+
+func _hb_roads() -> void:
+	var asphalt := Mats.pbr("Asphalt033", 0.08, Color(0.62, 0.62, 0.63))
+	var white := Mats.flat(Color(0.86, 0.86, 0.82), 0.9)
+	# 松北大道：桥南段与桥北段
+	_flat_strip(Vector3(241.6, 0.012, 762.0), Vector3(20.0, 0.02, 386.0), asphalt)
+	_flat_strip(Vector3(241.6, 0.012, -350.0), Vector3(20.0, 0.02, 1200.0), asphalt)
+	# 横向支路
+	for cz in [705.0, -258.0, -496.0, -722.0, -922.0]:
+		_flat_strip(Vector3(241.6, 0.011, cz), Vector3(420.0, 0.02, 12.0), asphalt)
+	# 中央大街石板路
+	_flat_strip(Vector3(241.6, 0.016, -608.0), Vector3(15.0, 0.022, 204.0), Mats.flat(Color(0.56, 0.50, 0.44), 0.92))
+	# 大转盘环岛沥青圆盘
+	var disc := MeshInstance3D.new()
+	var dcm := CylinderMesh.new()
+	dcm.top_radius = 33.0
+	dcm.bottom_radius = 33.0
+	dcm.height = 0.03
+	dcm.radial_segments = 40
+	disc.mesh = dcm
+	disc.material_override = asphalt
+	disc.position = Vector3(241.6, 0.014, 200.0)
+	add_child(disc)
+	# 车道虚线
+	_hb_road_dashes(938.0, 580.0, 241.6, white)
+	_hb_road_dashes(236.0, -250.0, 241.6, white)
+	_hb_road_dashes(-420.0, -488.0, 241.6, white)
+	_hb_road_dashes(-735.0, -900.0, 241.6, white)
+	# 大转盘白色导流环
+	var ring_mat := Mats.flat(Color(0.88, 0.88, 0.84), 0.9)
+	for rr in [17.0, 29.0]:
+		var tr := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = rr - 0.13
+		tm.outer_radius = rr + 0.13
+		tm.rings = 48
+		tm.ring_segments = 4
+		tr.mesh = tm
+		tr.material_override = ring_mat
+		tr.scale = Vector3(1.0, 0.05, 1.0)
+		tr.position = Vector3(241.6, 0.034, 200.0)
+		add_child(tr)
+	# 桥南桥北引道两侧人行道
+	var pave := Mats.pbr("Concrete016", 0.9, Color(0.60, 0.59, 0.55), 1.4)
+	_flat_strip(Vector3(230.2, 0.022, 762.0), Vector3(2.6, 0.03, 386.0), pave)
+	_flat_strip(Vector3(253.0, 0.022, 762.0), Vector3(2.6, 0.03, 386.0), pave)
+	_flat_strip(Vector3(230.2, 0.022, -350.0), Vector3(2.6, 0.03, 1200.0), pave)
+	_flat_strip(Vector3(253.0, 0.022, -350.0), Vector3(2.6, 0.03, 1200.0), pave)
+
+
+func _hb_bridge() -> void:
+	bridge_segs.clear()
+	var z0: float = float(river_cfg.get("z0", 250.0))
+	var z1: float = float(river_cfg.get("z1", 570.0))
+	var main_x: float = float(river_cfg.get("main_x", 241.6))
+	var main_w: float = float(river_cfg.get("main_w", 26.0))
+	var alt_x: float = float(river_cfg.get("alt_x", 430.0))
+	var alt_w: float = float(river_cfg.get("alt_w", 12.0))
+	var deck_mat := Mats.pbr("Concrete034", 0.8, Color(0.52, 0.51, 0.49), 1.5)
+	var asphalt := Mats.pbr("Asphalt033", 0.08, Color(0.64, 0.64, 0.65))
+	var white := Mats.flat(Color(0.88, 0.88, 0.84), 0.9)
+	var steel := Mats.metal(0.6, Color(0.24, 0.27, 0.28))
+	var red := Mats.metal(0.6, Color(0.52, 0.16, 0.12))
+	# ---------- 主桥：六段可炸塌的桥面 + 两侧钢桁架 ----------
+	var seg_n := 6
+	var seg_len: float = (z1 - z0) / float(seg_n)
+	for k in range(seg_n):
+		var zc: float = z0 + (float(k) + 0.5) * seg_len
+		var za: float = z0 + float(k) * seg_len
+		var zb: float = za + seg_len
+		var node := Node3D.new()
+		add_child(node)
+		node.position = Vector3(main_x, 0.0, zc)
+		var deck := MeshInstance3D.new()
+		var db := BoxMesh.new()
+		db.size = Vector3(main_w, 1.0, seg_len - 0.04)
+		deck.mesh = db
+		deck.material_override = deck_mat
+		deck.position = Vector3(0, -0.5, 0)
+		node.add_child(deck)
+		var road := MeshInstance3D.new()
+		var rb := BoxMesh.new()
+		rb.size = Vector3(main_w - 6.4, 0.03, seg_len - 0.04)
+		road.mesh = rb
+		road.material_override = asphalt
+		road.position = Vector3(0, 0.012, 0)
+		node.add_child(road)
+		var sumo := MeshInstance3D.new()
+		var sup := BoxMesh.new()
+		sup.size = Vector3(main_w, 0.8, seg_len - 0.04)
+		sumo.mesh = sup
+		sumo.material_override = Mats.metal(0.5, Color(0.30, 0.31, 0.32))
+		sumo.position = Vector3(0, -1.35, 0)
+		node.add_child(sumo)
+		# 人行道 + 护栏
+		for sx in [-1.0, 1.0]:
+			var walk := MeshInstance3D.new()
+			var wb := BoxMesh.new()
+			wb.size = Vector3(2.6, 0.22, seg_len - 0.04)
+			walk.mesh = wb
+			walk.material_override = Mats.pbr("Concrete016", 0.9, Color(0.64, 0.63, 0.60), 1.4)
+			walk.position = Vector3(sx * (main_w * 0.5 - 1.5), 0.11, 0)
+			node.add_child(walk)
+			for hy in [0.62, 1.18]:
+				var rail := MeshInstance3D.new()
+				var hb := BoxMesh.new()
+				hb.size = Vector3(0.12, 0.10, seg_len - 0.08)
+				rail.mesh = hb
+				rail.material_override = steel
+				rail.position = Vector3(sx * (main_w * 0.5 - 0.22), hy, 0)
+				node.add_child(rail)
+			var posts: Array = []
+			for pz in range(0, int(seg_len / 4.0) + 1):
+				posts.append(Transform3D(Basis().scaled(Vector3(0.12, 1.25, 0.12)), Vector3(sx * (main_w * 0.5 - 0.22), 0.62, -seg_len * 0.5 + float(pz) * 4.0)))
+			_mm(posts, steel, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		# 中心虚线
+		for dz in [-18.0, -6.0, 6.0, 18.0]:
+			var dm := MeshInstance3D.new()
+			var dmb := BoxMesh.new()
+			dmb.size = Vector3(0.18, 0.012, 3.0)
+			dm.mesh = dmb
+			dm.material_override = white
+			dm.position = Vector3(0, 0.03, dz)
+			node.add_child(dm)
+		# 物理：桥面 + 两侧护栏
+		var body := StaticBody3D.new()
+		add_child(body)
+		body.position = Vector3(main_x, 0.0, zc)
+		var dcs := CollisionShape3D.new()
+		var dbs := BoxShape3D.new()
+		dbs.size = Vector3(main_w - 0.8, 1.0, seg_len)
+		dcs.shape = dbs
+		dcs.position = Vector3(0, -0.5, 0)
+		body.add_child(dcs)
+		for sx in [-1.0, 1.0]:
+			var rcs := CollisionShape3D.new()
+			var rbs := BoxShape3D.new()
+			rbs.size = Vector3(0.5, 1.5, seg_len)
+			rcs.shape = rbs
+			rcs.position = Vector3(sx * (main_w * 0.5 - 0.25), 0.75, 0)
+			body.add_child(rcs)
+		bridge_segs.append({
+			"node": node, "body": body, "hp": 1350.0, "max_hp": 1350.0, "fallen": false,
+			"zc": zc, "z0": za, "z1": zb,
+		})
+	# 桥面掩体：报废车辆与集装箱（不挡满，留出车道）
+	_hb_car(Vector3(main_x - 6.5, 0.0, 332.0), 8.0, Color(0.34, 0.36, 0.38))
+	_hb_car(Vector3(main_x + 6.0, 0.0, 452.0), -8.0, Color(0.42, 0.30, 0.22))
+	_hb_car(Vector3(main_x + 6.8, 0.0, 520.0), 4.0, Color(0.28, 0.30, 0.33))
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	_sandbag_line(Vector3(main_x - 5.8, 0.0, 392.0), 86.0, 6, sand)
+	_sandbag_line(Vector3(main_x + 5.8, 0.0, 428.0), 94.0, 6, sand)
+	_sandbag_line(Vector3(main_x - 6.0, 0.0, 470.0), 90.0, 5, sand)
+	# ---------- 钢桁架：桥上方的标志性钢梁（纯装饰，不挡路） ----------
+	for sz in [0.0, 1.0]:
+		var zs: float = z0 + 22.0 if sz < 0.5 else z1 - 22.0
+		for sx in [-1.0, 1.0]:
+			var xx: float = main_x + sx * (main_w * 0.5 + 0.9)
+			_beam(Vector3(xx, 0.2, zs), Vector3(xx, 15.0, zs + 18.0), 0.7, steel)
+			_beam(Vector3(xx, 0.2, zs + 36.0), Vector3(xx, 15.0, zs + 18.0), 0.7, steel)
+			_beam(Vector3(xx, 15.0, zs + 18.0), Vector3(xx, 15.0, zs + (30.0 if sz < 0.5 else -30.0)), 0.55, red)
+	# 桥头堡立柱（红白涂装）
+	for bz in [z0 + 3.0, z1 - 3.0]:
+		for sx in [-1.0, 1.0]:
+			var px: float = main_x + sx * (main_w * 0.5 + 1.4)
+			_hb_res(Vector3(px, 0.0, bz), 0.55, 9.0, red)
+			_hb_res(Vector3(px, 4.5, bz), 0.62, 1.2, white)
+			_hb_res(Vector3(px, 8.0, bz), 0.62, 1.2, white)
+	# ---------- 东侧备用桥（滨洲铁路桥风格，不可炸） ----------
+	var az0: float = z0 - 2.0
+	var az1: float = z1 + 2.0
+	var alen: float = az1 - az0
+	var azc: float = (az0 + az1) * 0.5
+	var alt_body := StaticBody3D.new()
+	add_child(alt_body)
+	alt_body.position = Vector3(alt_x, 0.0, azc)
+	var ad := MeshInstance3D.new()
+	var adb := BoxMesh.new()
+	adb.size = Vector3(alt_w, 1.1, alen)
+	ad.mesh = adb
+	ad.material_override = Mats.metal(0.8, Color(0.34, 0.33, 0.31))
+	ad.position = Vector3(0, -0.52, 0)
+	alt_body.add_child(ad)
+	var acs := CollisionShape3D.new()
+	var absb := BoxShape3D.new()
+	absb.size = Vector3(alt_w - 0.4, 1.0, alen)
+	acs.shape = absb
+	acs.position = Vector3(0, -0.5, 0)
+	alt_body.add_child(acs)
+	for sx in [-1.0, 1.0]:
+		var arc := CollisionShape3D.new()
+		var arbs := BoxShape3D.new()
+		arbs.size = Vector3(0.4, 1.4, alen)
+		arc.shape = arbs
+		arc.position = Vector3(sx * (alt_w * 0.5 - 0.2), 0.7, 0)
+		alt_body.add_child(arc)
+		for hy in [0.7, 1.35, 8.5]:
+			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), hy, az0), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), hy, az1), 0.28, steel)
+		for pz in range(0, int(alen / 12.0) + 1):
+			var pzz: float = az0 + float(pz) * 12.0
+			_toBeamV(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.5, pzz), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.6, pzz), 0.22, steel)
+		# 斜撑
+		for pz in range(0, int(alen / 24.0)):
+			var z1c: float = az0 + float(pz) * 24.0
+			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.6, z1c), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.4, z1c + 12.0), 0.16, red)
+			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.4, z1c), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.6, z1c + 12.0), 0.16, red)
+
+
+func _toBeamV(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
+	_beam(a, b, thick, mat)
+
+
+func _hb_yayuan() -> void:
+	var brick := Mats.pbr("Concrete034", 0.9, Color(0.48, 0.18, 0.13), 1.6)
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var c1 := Color(0.74, 0.66, 0.54)
+	var c2 := Color(0.66, 0.60, 0.52)
+	# 雅园西门牌坊
+	for gx in [228.4, 254.8]:
+		_hb_res(Vector3(gx, 0.0, 800.0), 0.95, 5.4, brick)
+	var lintel := MeshInstance3D.new()
+	var lb := BoxMesh.new()
+	lb.size = Vector3(30.0, 1.6, 2.0)
+	lintel.mesh = lb
+	lintel.material_override = brick
+	lintel.position = Vector3(241.6, 6.3, 800.0)
+	add_child(lintel)
+	_place_label("雅园小区", Vector3(241.6, 6.5, 801.1), 0.0, 170, 0.013, Color(0.94, 0.82, 0.52))
+	# 西侧住宅
+	_hb_add(164.0, 892.0, 34.0, 12.0, 21.0, c1)
+	_hb_add(164.0, 846.0, 34.0, 12.0, 24.0, c2)
+	_hb_add(122.0, 864.0, 12.0, 46.0, 18.0, c1)
+	_hb_add(196.0, 788.0, 26.0, 11.0, 12.0, Color(0.58, 0.44, 0.34))
+	_hb_add(146.0, 782.0, 30.0, 16.0, 15.0, c2)
+	_hb_add(198.0, 744.0, 24.0, 12.0, 18.0, c1)
+	_hb_add(118.0, 760.0, 18.0, 30.0, 11.0, c2)
+	# 东侧住宅（让出停机跑道 x 310..350, z 797..927）
+	_hb_add(292.0, 786.0, 30.0, 12.0, 16.0, c2)
+	_hb_add(292.0, 738.0, 30.0, 14.0, 21.0, c1)
+	_hb_add(360.0, 766.0, 26.0, 14.0, 12.0, c2)
+	_hb_add(302.0, 690.0, 34.0, 12.0, 14.0, c1)
+	_hb_add(364.0, 706.0, 22.0, 12.0, 18.0, c2)
+	# 小区围墙（留出大门）
+	_hb_wall(Vector3(190.0, 0.0, 906.0), 74.0, 0.36, 1.8, brick)
+	_hb_wall(Vector3(190.0, 0.0, 748.0), 74.0, 0.36, 1.8, brick)
+	_hb_wall(Vector3(153.0, 0.0, 827.0), 0.36, 158.0, 1.8, brick)
+	# 花坛 / 沙袋 / 车辆
+	_planter(Vector3(234.0, 0.0, 866.0))
+	_planter(Vector3(249.0, 0.0, 836.0))
+	_planter(Vector3(234.0, 0.0, 782.0))
+	_sandbag_line(Vector3(238.6, 0.0, 852.0), 0.0, 6, sand)
+	_sandbag_line(Vector3(246.0, 0.0, 826.0), 90.0, 5, sand)
+	_sandbag_line(Vector3(236.0, 0.0, 812.0), 12.0, 5, sand)
+	_barrier(Vector3(250.0, 0.0, 870.0), 90.0, 3.2, 0.55, 1.3, concrete)
+	_hb_car(Vector3(229.6, 0.0, 848.0), 2.0, Color(0.32, 0.34, 0.36))
+	_hb_car(Vector3(253.6, 0.0, 878.0), 178.0, Color(0.50, 0.16, 0.14))
+	_hb_car(Vector3(268.0, 0.0, 806.0), 88.0, Color(0.72, 0.72, 0.70))
+	_hb_car(Vector3(212.0, 0.0, 792.0), 92.0, Color(0.20, 0.30, 0.46))
+
+
+func _hb_approach() -> void:
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var steel := Mats.metal(1.2, Color(0.22, 0.24, 0.26))
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var c1 := Color(0.62, 0.58, 0.52)
+	var c2 := Color(0.52, 0.48, 0.44)
+	_hb_add(160.0, 662.0, 30.0, 14.0, 20.0, c1)
+	_hb_add(158.0, 706.0, 26.0, 12.0, 10.0, c2)
+	_hb_add(112.0, 688.0, 12.0, 40.0, 16.0, c1)
+	_hb_add(120.0, 618.0, 18.0, 22.0, 13.0, c2)
+	_hb_add(328.0, 660.0, 32.0, 14.0, 18.0, c2)
+	_hb_add(334.0, 710.0, 26.0, 12.0, 24.0, c1)
+	_hb_add(388.0, 688.0, 14.0, 36.0, 14.0, c2)
+	_hb_add(374.0, 624.0, 18.0, 20.0, 12.0, c1)
+	# 大桥南引道检查站龙门架
+	for gx in [226.6, 256.6]:
+		_hb_res(Vector3(gx, 0.0, 600.0), 0.5, 7.2, steel)
+	var top := MeshInstance3D.new()
+	var tb := BoxMesh.new()
+	tb.size = Vector3(33.0, 1.2, 1.4)
+	top.mesh = tb
+	top.material_override = steel
+	top.position = Vector3(241.6, 7.4, 600.0)
+	add_child(top)
+	_place_label("松北大道", Vector3(241.6, 7.4, 600.9), 0.0, 150, 0.013, Color(0.86, 0.90, 0.94))
+	# 检查站岗亭与路障
+	_hb_add(261.0, 604.0, 3.6, 3.6, 3.2, Color(0.84, 0.82, 0.74))
+	_barrier(Vector3(233.6, 0.0, 592.0), 90.0, 4.4, 0.6, 1.25, concrete)
+	_barrier(Vector3(247.4, 0.0, 592.0), 90.0, 4.4, 0.6, 1.25, concrete)
+	_barrier(Vector3(240.6, 0.0, 580.4), 0.0, 3.4, 0.6, 1.2, concrete)
+	_sandbag_line(Vector3(236.0, 0.0, 642.0), 4.0, 7, sand)
+	_sandbag_line(Vector3(247.5, 0.0, 658.0), 96.0, 5, sand)
+	_sandbag_line(Vector3(234.0, 0.0, 676.0), 90.0, 6, sand)
+	_hb_car(Vector3(229.2, 0.0, 728.0), 0.0, Color(0.34, 0.38, 0.44))
+	_hb_car(Vector3(253.4, 0.0, 668.0), 184.0, Color(0.56, 0.48, 0.20))
+	_hb_car(Vector3(302.0, 0.0, 622.0), 70.0, Color(0.74, 0.74, 0.72))
+	# 公交站台
+	_flat_strip(Vector3(256.4, 2.7, 632.0), Vector3(1.6, 0.16, 9.0), steel)
+	for pz in [628.0, 636.0]:
+		_hb_res(Vector3(257.0, 0.0, pz), 0.09, 2.7, steel)
+
+
+func _hb_roundabout() -> void:
+	var stone := Mats.pbr("Concrete034", 0.9, Color(0.60, 0.58, 0.55), 1.5)
+	var grass := Mats.flat(Color(0.17, 0.38, 0.16), 0.95)
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	# 环岛绿心
+	_hb_res(Vector3(241.6, 0.0, 200.0), 10.8, 0.42, grass)
+	var curb := MeshInstance3D.new()
+	var ct := TorusMesh.new()
+	ct.inner_radius = 10.6
+	ct.outer_radius = 11.3
+	ct.rings = 48
+	ct.ring_segments = 6
+	curb.mesh = ct
+	curb.material_override = stone
+	curb.scale = Vector3(1.0, 0.5, 1.0)
+	curb.position = Vector3(241.6, 0.10, 200.0)
+	add_child(curb)
+	# 中心纪念碑：方形碑体 + 球顶
+	_flat_strip(Vector3(241.6, 0.7, 200.0), Vector3(4.6, 1.4, 4.6), stone)
+	_flat_strip(Vector3(241.6, 5.6, 200.0), Vector3(2.6, 9.2, 2.6), Mats.pbr("Concrete034", 0.9, Color(0.72, 0.70, 0.66), 1.5))
+	var orb := MeshInstance3D.new()
+	var om := SphereMesh.new()
+	om.radius = 1.5
+	om.height = 3.0
+	orb.mesh = om
+	orb.material_override = Mats.metal(0.3, Color(0.72, 0.62, 0.30))
+	orb.position = Vector3(241.6, 11.4, 200.0)
+	add_child(orb)
+	# 碰撞与寻路：绿心整体占位
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = 11.2
+	cyl.height = 2.4
+	cs.shape = cyl
+	cs.position = Vector3(241.6, 1.0, 200.0)
+	body.add_child(cs)
+	add_child(body)
+	obstacles.append(Rect2(Vector2(241.6, 200.0), Vector2(22.4, 22.4)))
+	# 环路绿篱点缀 + 沙袋
+	for k in range(8):
+		var a: float = float(k) / 8.0 * TAU + 0.35
+		_bush(Vector3(241.6 + cos(a) * 9.2, 0.0, 200.0 + sin(a) * 9.2), 0.9)
+	_sandbag_line(Vector3(226.0, 0.0, 186.0), 68.0, 6, sand)
+	_sandbag_line(Vector3(257.0, 0.0, 184.0), 112.0, 6, sand)
+	_barrier(Vector3(222.0, 0.0, 201.0), 0.0, 3.0, 0.6, 1.2, concrete)
+	_barrier(Vector3(261.0, 0.0, 216.0), 0.0, 3.0, 0.6, 1.2, concrete)
+	_hb_car(Vector3(222.6, 0.0, 216.0), 40.0, Color(0.64, 0.64, 0.62))
+	_hb_car(Vector3(261.0, 0.0, 186.0), 30.0, Color(0.32, 0.36, 0.42))
+
+
+func _hb_xingguangyao() -> void:
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var glass := Color(0.20, 0.25, 0.30)
+	var stone := Color(0.34, 0.32, 0.30)
+	# 星光耀双子商场
+	_hb_add(188.0, -330.0, 48.0, 58.0, 22.0, glass)
+	_hb_add(296.0, -330.0, 48.0, 58.0, 26.0, stone)
+	# 周边高层
+	_hb_add(150.0, -410.0, 24.0, 24.0, 58.0, Color(0.72, 0.68, 0.60), "tower")
+	_hb_add(118.0, -382.0, 20.0, 20.0, 46.0, Color(0.64, 0.62, 0.58), "tower")
+	_hb_add(344.0, -412.0, 24.0, 24.0, 62.0, Color(0.74, 0.70, 0.62), "tower")
+	_hb_add(376.0, -380.0, 20.0, 20.0, 48.0, Color(0.66, 0.64, 0.60), "tower")
+	_hb_add(108.0, -330.0, 18.0, 30.0, 34.0, Color(0.60, 0.56, 0.50), "tower")
+	_hb_add(378.0, -330.0, 18.0, 30.0, 38.0, Color(0.62, 0.58, 0.52), "tower")
+	# 广场入口牌楼
+	var steel := Mats.metal(0.8, Color(0.18, 0.20, 0.22))
+	for gx in [222.6, 260.6]:
+		_flat_strip(Vector3(gx, 4.4, -262.0), Vector3(2.2, 8.8, 2.2), steel)
+	_flat_strip(Vector3(241.6, 9.2, -262.0), Vector3(40.0, 1.4, 2.2), steel)
+	var led := StandardMaterial3D.new()
+	led.albedo_color = Color(0.10, 0.12, 0.18)
+	led.emission_enabled = true
+	led.emission = Color(0.28, 0.62, 1.0)
+	led.emission_energy_multiplier = 1.8
+	_flat_strip(Vector3(241.6, 9.3, -263.2), Vector3(32.0, 1.1, 0.2), led)
+	_place_label("星光耀广场", Vector3(241.6, 9.3, -263.4), 0.0, 200, 0.016, Color(0.94, 0.96, 1.0))
+	# 广场铺装
+	_flat_strip(Vector3(241.6, 0.016, -336.0), Vector3(58.0, 0.02, 118.0), Mats.pbr("Concrete034", 0.9, Color(0.58, 0.57, 0.55), 1.5))
+	# 中央喷泉（发光水柱）
+	_hb_res(Vector3(241.6, 0.0, -348.0), 5.2, 0.7, Mats.pbr("Concrete034", 0.9, Color(0.62, 0.60, 0.58), 1.5))
+	var pool := _hb_res(Vector3(241.6, 0.62, -348.0), 4.7, 0.08, Mats.flat(Color(0.12, 0.42, 0.56), 0.08, 0.5))
+	var jet := _hb_res(Vector3(241.6, 0.6, -348.0), 0.3, 6.0, _hb_mat("jet", Color(0.62, 0.88, 1.0), true, 2.2))
+	var fbody := StaticBody3D.new()
+	var fcs := CollisionShape3D.new()
+	var fcyl := CylinderShape3D.new()
+	fcyl.radius = 5.4
+	fcyl.height = 1.6
+	fcs.shape = fcyl
+	fcs.position = Vector3(241.6, 0.7, -348.0)
+	fbody.add_child(fcs)
+	add_child(fbody)
+	obstacles.append(Rect2(Vector2(241.6, -348.0), Vector2(11.0, 11.0)))
+	# 商场前 LED 大屏（面向道路）
+	var led2 := StandardMaterial3D.new()
+	led2.albedo_color = Color(0.12, 0.10, 0.12)
+	led2.emission_enabled = true
+	led2.emission = Color(0.92, 0.36, 0.22)
+	led2.emission_energy_multiplier = 1.2
+	_flat_strip(Vector3(213.6, 8.4, -318.0), Vector3(0.3, 7.0, 16.0), led2)
+	_flat_strip(Vector3(271.2, 9.0, -318.0), Vector3(0.3, 7.0, 14.0), _hb_mat("led_blue", Color(0.20, 0.52, 0.92), true, 1.2))
+	# 沙袋、路障、废弃车辆、集装箱
+	_sandbag_line(Vector3(234.0, 0.0, -316.0), 0.0, 7, sand)
+	_sandbag_line(Vector3(249.0, 0.0, -334.0), 90.0, 6, sand)
+	_sandbag_line(Vector3(236.0, 0.0, -362.0), 20.0, 6, sand)
+	_barrier(Vector3(252.0, 0.0, -292.0), 0.0, 3.6, 0.6, 1.25, concrete)
+	_barrier(Vector3(230.0, 0.0, -380.0), 90.0, 3.2, 0.6, 1.25, concrete)
+	var rust := Mats.metal(3.0, Color(0.30, 0.26, 0.22))
+	var steelc := Mats.metal(5.0, Color(0.34, 0.35, 0.36))
+	_container(Vector3(219.0, 0.0, -292.0), 4.0, rust)
+	_container(Vector3(264.0, 0.0, -372.0), 94.0, steelc)
+	_hb_car(Vector3(230.4, 0.0, -344.0), 0.0, Color(0.74, 0.74, 0.72))
+	_hb_car(Vector3(252.8, 0.0, -312.0), 182.0, Color(0.26, 0.30, 0.36))
+	_hb_car(Vector3(246.0, 0.0, -386.0), 90.0, Color(0.52, 0.14, 0.14))
+	_planter(Vector3(226.0, 0.0, -330.0))
+	_planter(Vector3(257.0, 0.0, -330.0))
+	_planter(Vector3(230.0, 0.0, -396.0))
+	_planter(Vector3(254.0, 0.0, -276.0))
+
+
+func _hb_central_street() -> void:
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var brick := Mats.pbr("Concrete034", 0.9, Color(0.44, 0.16, 0.12), 1.6)
+	var rail := Mats.metal(0.5, Color(0.22, 0.23, 0.24))
+	var colors := [
+		Color(0.72, 0.52, 0.28), Color(0.54, 0.22, 0.16), Color(0.78, 0.72, 0.58),
+		Color(0.28, 0.48, 0.46), Color(0.48, 0.46, 0.30), Color(0.40, 0.46, 0.54),
+		Color(0.64, 0.40, 0.34),
+	]
+	var heights := [12.0, 16.0, 14.0, 18.0, 13.0, 15.0, 17.0]
+	# 两侧欧式骑楼立面
+	for k in range(7):
+		var zc: float = -532.0 - float(k) * 25.4
+		_hb_add(214.0, zc, 22.0, 22.0, float(heights[k]), colors[k])
+		_hb_add(269.2, zc, 22.0, 22.0, float(heights[(k + 3) % 7]), colors[(k + 2) % 7])
+		# 一层遮阳篷
+		_flat_strip(Vector3(225.4, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.62, 0.16, 0.14) if k % 2 == 0 else Color(0.16, 0.34, 0.30), 0.85))
+		_flat_strip(Vector3(257.8, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.16, 0.34, 0.30) if k % 2 == 0 else Color(0.62, 0.16, 0.14), 0.85))
+	# 街口牌楼
+	for gx in [227.4, 255.8]:
+		_flat_strip(Vector3(gx, 4.6, -512.0), Vector3(2.0, 9.2, 2.0), brick)
+	_flat_strip(Vector3(241.6, 9.6, -512.0), Vector3(34.0, 1.4, 2.0), brick)
+	_place_label("中央大街", Vector3(241.6, 9.7, -510.9), 0.0, 200, 0.016, Color(0.96, 0.84, 0.50))
+	# 有轨电车钢轨（装饰）
+	_flat_strip(Vector3(239.2, 0.036, -608.0), Vector3(0.12, 0.012, 198.0), rail)
+	_flat_strip(Vector3(244.0, 0.036, -608.0), Vector3(0.12, 0.012, 198.0), rail)
+	# 石板路拼缝
+	var seam := Mats.flat(Color(0.38, 0.34, 0.30), 0.95)
+	for k in range(21):
+		_flat_strip(Vector3(241.6, 0.032, -514.0 - float(k) * 9.4), Vector3(14.6, 0.010, 0.12), seam)
+	# 街心花坛 / 长椅 / 沙袋 / 咖啡棚
+	_planter(Vector3(232.0, 0.0, -548.0))
+	_planter(Vector3(251.0, 0.0, -582.0))
+	_planter(Vector3(232.0, 0.0, -640.0))
+	_planter(Vector3(251.0, 0.0, -672.0))
+	for bz in [-560.0, -626.0, -690.0]:
+		_flat_strip(Vector3(251.6, 0.5, bz), Vector3(0.6, 0.12, 2.6), Mats.flat(Color(0.34, 0.24, 0.16), 0.9))
+		_flat_strip(Vector3(231.6, 0.5, bz - 12.0), Vector3(0.6, 0.12, 2.6), Mats.flat(Color(0.34, 0.24, 0.16), 0.9))
+	# 咖啡伞棚
+	for upos in [Vector3(231.4, 0.0, -603.0), Vector3(252.2, 0.0, -618.0), Vector3(231.4, 0.0, -660.0)]:
+		_hb_res(upos, 0.07, 2.6, rail)
+		var um := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.1
+		cm.bottom_radius = 2.3
+		cm.height = 0.8
+		um.mesh = cm
+		um.material_override = Mats.flat(Color(0.84, 0.78, 0.64) if int(absf(upos.z)) % 2 == 0 else Color(0.62, 0.20, 0.16), 0.9)
+		um.position = upos + Vector3(0, 2.7, 0)
+		add_child(um)
+	_sandbag_line(Vector3(236.0, 0.0, -588.0), 2.0, 7, sand)
+	_sandbag_line(Vector3(247.6, 0.0, -602.0), 92.0, 6, sand)
+	_sandbag_line(Vector3(236.0, 0.0, -618.0), 8.0, 6, sand)
+	_hb_car(Vector3(233.0, 0.0, -570.0), 4.0, Color(0.62, 0.58, 0.44))
+	_hb_car(Vector3(250.4, 0.0, -648.0), 184.0, Color(0.26, 0.36, 0.46))
+
+
+func _hb_monument() -> void:
+	var stone := Mats.pbr("Concrete034", 0.9, Color(0.66, 0.64, 0.60), 1.5)
+	var light_stone := Mats.pbr("Concrete016", 0.9, Color(0.78, 0.76, 0.72), 1.4)
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var mx := 241.6
+	var mz := -866.0
+	# 广场铺装与台阶基座
+	_flat_strip(Vector3(mx, 0.015, -846.0), Vector3(96.0, 0.02, 158.0), Mats.pbr("Concrete016", 0.9, Color(0.60, 0.59, 0.56), 1.5))
+	_hb_res(Vector3(mx, 0.0, mz), 14.0, 0.55, stone)
+	_hb_res(Vector3(mx, 0.55, mz), 11.0, 0.55, light_stone)
+	_hb_res(Vector3(mx, 1.1, mz), 8.0, 0.6, stone)
+	# 主碑柱
+	_hb_res(Vector3(mx, 1.7, mz + 3.0), 2.4, 30.0, light_stone)
+	_hb_res(Vector3(mx, 1.7, mz + 3.0), 3.0, 2.2, stone)
+	# 碑顶雕像（抽象人像）
+	_hb_res(Vector3(mx, 31.7, mz + 3.0), 1.0, 4.2, Mats.metal(0.5, Color(0.42, 0.34, 0.20)))
+	var head := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.75
+	sm.height = 1.5
+	head.mesh = sm
+	head.material_override = Mats.metal(0.5, Color(0.42, 0.34, 0.20))
+	head.position = Vector3(mx, 36.6, mz + 3.0)
+	add_child(head)
+	# 环碑柱廊：八根石柱
+	for k in range(8):
+		var a: float = float(k) / 8.0 * TAU + 0.39
+		_hb_res(Vector3(mx + cos(a) * 15.5, 0.0, mz + sin(a) * 15.5), 0.9, 9.5, stone)
+	# 前方喷泉水池
+	_flat_strip(Vector3(mx, 0.3, -802.0), Vector3(22.0, 0.6, 11.0), stone)
+	var wpool := _flat_strip(Vector3(mx, 0.62, -802.0), Vector3(20.4, 0.06, 9.4), Mats.flat(Color(0.12, 0.40, 0.54), 0.06, 0.5))
+	for fx in [-6.0, 0.0, 6.0]:
+		var fj := _hb_res(Vector3(mx + fx, 0.62, -802.0), 0.16, 4.4, _hb_mat("jet2", Color(0.66, 0.9, 1.0), true, 2.0))
+	# 雕像底座碰撞 + 寻路
+	var mbody := StaticBody3D.new()
+	var mcs := CollisionShape3D.new()
+	var mcyl := CylinderShape3D.new()
+	mcyl.radius = 14.2
+	mcyl.height = 2.2
+	mcs.shape = mcyl
+	mcs.position = Vector3(mx, 1.1, mz)
+	mbody.add_child(mcs)
+	add_child(mbody)
+	obstacles.append(Rect2(Vector2(mx, mz), Vector2(28.4, 28.4)))
+	var fbody := StaticBody3D.new()
+	var fcs := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(22.4, 1.0, 11.4)
+	fcs.shape = fbox
+	fcs.position = Vector3(mx, 0.5, -802.0)
+	fbody.add_child(fcs)
+	add_child(fbody)
+	obstacles.append(Rect2(Vector2(mx, -802.0), Vector2(22.6, 11.6)))
+	_place_label("防洪纪念塔", Vector3(mx, 4.2, -792.6), 0.0, 220, 0.017, Color(0.95, 0.94, 0.88))
+	# 旗杆
+	for fx in [-24.0, -16.0, 16.0, 24.0]:
+		_hb_res(Vector3(mx + fx, 0.0, -778.0), 0.08, 12.0, Mats.metal(1.0, Color(0.74, 0.74, 0.74)))
+		var flag := MeshInstance3D.new()
+		var fm := QuadMesh.new()
+		fm.size = Vector2(2.2, 1.4)
+		flag.mesh = fm
+		flag.material_override = Mats.flat(Color(0.78, 0.12, 0.10), 0.85)
+		flag.position = Vector3(mx + fx + 1.15, 11.3, -778.0)
+		add_child(flag)
+	# 东侧与北侧楼群（西侧让出敌方停机跑道 x 125..155, z -907..-797）
+	_hb_add(104.0, -834.0, 30.0, 40.0, 18.0, Color(0.56, 0.54, 0.50))
+	_hb_add(78.0, -900.0, 26.0, 28.0, 14.0, Color(0.60, 0.56, 0.50))
+	_hb_add(334.0, -830.0, 36.0, 40.0, 18.0, Color(0.58, 0.56, 0.52))
+	_hb_add(352.0, -900.0, 30.0, 30.0, 22.0, Color(0.62, 0.58, 0.52))
+	_hb_add(390.0, -850.0, 22.0, 54.0, 30.0, Color(0.66, 0.62, 0.56), "tower")
+	_hb_add(190.0, -940.0, 46.0, 16.0, 28.0, Color(0.70, 0.66, 0.58), "tower")
+	_hb_add(304.0, -940.0, 46.0, 16.0, 32.0, Color(0.68, 0.64, 0.56), "tower")
+	# 掩体
+	_sandbag_line(Vector3(233.0, 0.0, -820.0), 6.0, 7, sand)
+	_sandbag_line(Vector3(250.0, 0.0, -838.0), 94.0, 6, sand)
+	_sandbag_line(Vector3(238.0, 0.0, -846.0), 90.0, 6, sand)
+	_sandbag_line(Vector3(246.0, 0.0, -780.0), 0.0, 6, sand)
+	_barrier(Vector3(225.0, 0.0, -806.0), 0.0, 3.4, 0.6, 1.25, concrete)
+	_barrier(Vector3(258.0, 0.0, -806.0), 0.0, 3.4, 0.6, 1.25, concrete)
+	_hb_car(Vector3(220.0, 0.0, -786.0), 92.0, Color(0.64, 0.64, 0.62))
+	_hb_car(Vector3(262.0, 0.0, -860.0), 2.0, Color(0.30, 0.34, 0.40))
+
+
+func _hb_airfields() -> void:
+	var pad := Mats.pbr("Asphalt033", 0.10, Color(0.42, 0.42, 0.44))
+	var white := Mats.flat(Color(0.90, 0.90, 0.86), 0.9)
+	var yellow := Mats.flat(Color(0.88, 0.72, 0.18), 0.9)
+	# 我方停机坪（东南）
+	_flat_strip(Vector3(330.0, 0.016, 862.0), Vector3(40.0, 0.02, 134.0), pad)
+	_flat_strip(Vector3(330.0, 0.03, 862.0), Vector3(0.5, 0.012, 110.0), yellow)
+	for k in range(9):
+		_flat_strip(Vector3(330.0, 0.03, 810.0 + float(k) * 13.0), Vector3(30.0, 0.012, 0.5), white)
+	# 敌方停机坪（西北）
+	_flat_strip(Vector3(140.0, 0.016, -852.0), Vector3(32.0, 0.02, 112.0), pad)
+	_flat_strip(Vector3(140.0, 0.03, -852.0), Vector3(0.5, 0.012, 96.0), yellow)
+	for k in range(8):
+		_flat_strip(Vector3(140.0, 0.03, -902.0 + float(k) * 13.0), Vector3(24.0, 0.012, 0.5), white)
+
+
+func _hb_cover() -> void:
+	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
+	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var sheet := Mats.metal(3.0, Color(0.36, 0.38, 0.36))
+	# 沿线的机动掩体：每 40 米左右一组，形成可依托的推进线
+	var zs := [930.0, 900.0, 868.0, 804.0, 770.0, 734.0, 700.0, 664.0, 628.0, 584.0]
+	for i in range(zs.size()):
+		var z: float = float(zs[i])
+		for side in [-1.0, 1.0]:
+			var px: float = 241.6 + side * (12.6 + float(i % 3) * 2.2)
+			if not _spot_free(px, z + side * 4.0, 1.6):
+				continue
+			if i % 3 == 0:
+				_sandbag_line(Vector3(px, 0.0, z + side * 4.0), 90.0 + side * 8.0, 5, sand)
+			elif i % 3 == 1:
+				_barrier(Vector3(px, 0.0, z + side * 4.0), 0.0, 3.0, 0.55, 1.3, concrete)
+			else:
+				_barrier(Vector3(px, 0.0, z + side * 4.0), 90.0, 2.6, 0.7, 1.6, sheet)
+
+
+func _hb_greenery() -> void:
+	var mat := Mats.metal(4.0, Color(0.22, 0.24, 0.25))
+	# 松北大道沿线行道树与路灯（避开江面、桥面、校园与中央大街）
+	var segs := [[940.0, 600.0], [236.0, -246.0], [-424.0, -490.0], [-736.0, -900.0]]
+	for sg in segs:
+		var z: float = float(sg[0])
+		var k := 0
+		while z >= float(sg[1]):
+			for side in [-1.0, 1.0]:
+				var tx: float = 241.6 + side * 13.0
+				if k % 2 == 0:
+					if _spot_free(tx, z, 1.2):
+						_tree(Vector3(tx, 0.0, z))
+				else:
+					if _spot_free(tx + side * 1.6, z, 1.0):
+						_hb_lamp(Vector3(tx + side * 1.6, 0.0, z), -side, mat)
+				if k % 3 == 0 and _spot_free(tx + side * 3.2, z + 6.0, 1.2):
+					_bush(Vector3(tx + side * 3.2, 0.0, z + 6.0), 0.85)
+			z -= 26.0
+			k += 1
+	# 江边绿化带（南北驳岸）
+	for bx in range(70, 420, 30):
+		for bz in [238.0, 582.0]:
+			if absf(float(bx) - 241.6) < 22.0 or absf(float(bx) - 430.0) < 12.0:
+				continue
+			if _spot_free(float(bx), bz, 1.5):
+				_tree(Vector3(float(bx), 0.0, bz))
+	# 红绿灯：主要路口
+	var lights := [
+		[226.4, 696.0, 0.0], [256.8, 714.0, 180.0],
+		[214.0, 236.0, 90.0], [269.2, 236.0, -90.0], [214.0, 164.0, 90.0], [269.2, 164.0, -90.0],
+		[225.2, 126.0, 0.0], [258.0, 126.0, 180.0],
+		[226.4, -252.0, 0.0], [256.8, -264.0, 180.0],
+		[226.4, -490.0, 0.0], [256.8, -502.0, 180.0],
+		[226.4, -716.0, 0.0], [256.8, -728.0, 180.0],
+		[226.4, -916.0, 0.0], [256.8, -928.0, 180.0],
+	]
+	for lt in lights:
+		_hb_traffic_light(Vector3(float(lt[0]), 0.0, float(lt[1])), float(lt[2]))
+	# 关键节点用带实时光的路灯照亮据点
+	var steel := Mats.metal(4.0, Color(0.24, 0.25, 0.26))
+	for lp in [Vector3(230.0, 0.0, 836.0), Vector3(253.2, 0.0, 644.0), Vector3(229.0, 0.0, 200.0), Vector3(254.2, 0.0, 200.0), Vector3(229.6, 0.0, -330.0), Vector3(253.6, 0.0, -596.0), Vector3(229.6, 0.0, -830.0)]:
+		_lamp(lp, 0.0, steel)
 
 func _setup_editor() -> void:
 	var layer := CanvasLayer.new()

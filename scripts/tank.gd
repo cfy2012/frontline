@@ -107,6 +107,101 @@ func _build_visual() -> void:
 	muzzle_light.light_energy = 0.0
 	muzzle_light.omni_range = 14.0
 	muzzle.add_child(muzzle_light)
+	_dress_tank(model)
+
+
+# 外观精修：侧裙板、附加装甲、备用履带、储物架、天线、车灯、炮口制退器与迷彩块
+func _dress_tank(root: Node3D) -> void:
+	var paint := Color(0.27, 0.34, 0.26) if team == 0 else Color(0.42, 0.33, 0.24)
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = paint.darkened(0.28)
+	dark.roughness = 0.82
+	dark.metallic = 0.2
+	var patch := StandardMaterial3D.new()
+	patch.albedo_color = paint.lightened(0.12) if team == 0 else Color(0.30, 0.26, 0.20)
+	patch.roughness = 0.88
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.16, 0.17, 0.17)
+	steel.roughness = 0.55
+	steel.metallic = 0.55
+	var add := func(size: Vector3, pos: Vector3, mat: Material, zrot := 0.0) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.position = pos
+		mi.rotation.z = zrot
+		hull.add_child(mi)
+		return mi
+	# 两侧侧裙板（分三块，留出间隙）
+	for sx in [-1.0, 1.0]:
+		for seg in [-1.55, 0.0, 1.55]:
+			add.call(Vector3(0.10, 0.56, 1.38), Vector3(sx * 1.70, 0.62, seg + 0.05), dark)
+		# 侧裙板上的迷彩块
+		add.call(Vector3(0.12, 0.30, 0.9), Vector3(sx * 1.72, 0.66, -0.9), patch)
+		add.call(Vector3(0.12, 0.24, 0.7), Vector3(sx * 1.72, 0.60, 1.2), patch)
+	# 车体首上附加装甲块
+	add.call(Vector3(2.55, 0.10, 1.05), Vector3(0.0, 1.06, -2.28), dark, 0.0).rotation.x = deg_to_rad(-18.0)
+	add.call(Vector3(1.15, 0.10, 0.72), Vector3(-0.62, 1.10, -2.34), patch, 0.0).rotation.x = deg_to_rad(-18.0)
+	add.call(Vector3(0.85, 0.10, 0.72), Vector3(0.55, 1.09, -2.36), dark, 0.0).rotation.x = deg_to_rad(-18.0)
+	# 车首备用履带块
+	for k in range(4):
+		add.call(Vector3(0.42, 0.10, 0.16), Vector3(-0.55 - k * 0.5, 1.14, -2.02), steel)
+	# 车尾储物篮与油桶
+	add.call(Vector3(2.35, 0.12, 0.62), Vector3(0.0, 1.26, 2.72), dark)
+	add.call(Vector3(0.52, 0.72, 0.52), Vector3(-0.72, 1.62, 2.62), steel)
+	add.call(Vector3(0.52, 0.72, 0.52), Vector3(-0.1, 1.62, 2.62), steel)
+	add.call(Vector3(1.3, 0.34, 0.46), Vector3(0.52, 1.48, 2.62), patch)
+	# 车灯
+	var lamp_mat := StandardMaterial3D.new()
+	lamp_mat.albedo_color = Color(0.95, 0.92, 0.78)
+	lamp_mat.emission_enabled = true
+	lamp_mat.emission = Color(1.0, 0.90, 0.62)
+	lamp_mat.emission_energy_multiplier = 1.6
+	for sx in [-1.05, 1.05]:
+		var lm := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.12
+		sm.height = 0.24
+		lm.mesh = sm
+		lm.material_override = lamp_mat
+		lm.position = Vector3(sx, 1.36, -2.78)
+		hull.add_child(lm)
+	# 炮塔附件：天线、炮口制退器、炮塔顶部伪装网卷
+	for sx in [-0.62, 0.66]:
+		var ant := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.012
+		cm.bottom_radius = 0.028
+		cm.height = 2.6
+		ant.mesh = cm
+		ant.material_override = steel
+		ant.position = Vector3(sx, 1.15, 1.05)
+		ant.rotation.z = sx * 0.06
+		turret.add_child(ant)
+	var brake := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.14
+	bc.bottom_radius = 0.17
+	bc.height = 0.62
+	bc.radial_segments = 10
+	brake.mesh = bc
+	brake.material_override = dark
+	brake.rotation.x = PI * 0.5
+	brake.position = Vector3(0.0, 0.20, -3.70)
+	turret.add_child(brake)
+	var roll := MeshInstance3D.new()
+	var rc := CylinderMesh.new()
+	rc.top_radius = 0.20
+	rc.bottom_radius = 0.20
+	rc.height = 1.6
+	rc.radial_segments = 10
+	roll.mesh = rc
+	roll.material_override = patch
+	roll.rotation.z = PI * 0.5
+	roll.position = Vector3(0.0, 0.52, 0.95)
+	turret.add_child(roll)
 
 
 # 阵营涂装：只改车体漆面材质，钢件 / 履带保持原色
@@ -233,7 +328,12 @@ func _aim_dir(yaw_v: float, pitch_v: float) -> Vector3:
 
 func _pilot_can_move(step: Vector3) -> bool:
 	var want: Vector3 = Vector3(global_position.x + step.x, 0.0, global_position.z + step.z)
-	if absf(want.x) > 576.0 or absf(want.z) > 576.0:
+	var lim: float = 560.0
+	if world != null and world.get("map_half") != null:
+		lim = float(world.map_half) - 16.0
+	if absf(want.x) > lim or absf(want.z) > lim:
+		return false
+	if world != null and world.has_method("is_water_point") and world.is_water_point(want):
 		return false
 	var dirv: Vector3 = step.normalized()
 	var from: Vector3 = global_position + Vector3(0.0, 1.2, 0.0)

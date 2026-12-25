@@ -30,7 +30,7 @@ const STAIR_COST := 7.0
 # stairs_spec: [下层楼层号, 下端点 Vector3, 上端点 Vector3]
 # holes_spec: [Rect2(中心, 尺寸), [楼层号...]]，这些楼层在该矩形里的格子直接封死（楼梯井）
 # floor_regions: [Rect2(中心, 尺寸), 楼层号]，高层只有这些楼板范围内才可走
-func _init(map_size: float, cell_size: float, obstacles: Array, obstacles3: Array = [], stairs_spec: Array = [], holes_spec: Array = [], p_floors := 1, p_floor_y: Array = [0.0], floor_regions: Array = []) -> void:
+func _init(map_size: float, cell_size: float, obstacles: Array, obstacles3: Array = [], stairs_spec: Array = [], holes_spec: Array = [], p_floors := 1, p_floor_y: Array = [0.0], floor_regions: Array = [], p_comps := true) -> void:
 	size = map_size
 	cell = cell_size
 	half = map_size * 0.5
@@ -91,7 +91,10 @@ func _init(map_size: float, cell_size: float, obstacles: Array, obstacles3: Arra
 		if not _stairs.has(t_id):
 			_stairs[t_id] = []
 		_stairs[t_id].append(b_id)
-	_build_components()
+	if p_comps:
+		_build_components()
+	else:
+		comp = PackedInt32Array()
 
 
 func _fill_rect(f: int, r: Rect2, pad: float, val := 1) -> void:
@@ -233,10 +236,15 @@ func find_path(a: Vector3, b: Vector3) -> Array:
 			return []
 	if start == goal and sf == gf:
 		return [b]
-	var si: int = sf * n2 + start.y * n + start.x
-	var gi: int = gf * n2 + goal.y * n + goal.x
-	if comp.size() == floors * n2 and comp[si] != comp[gi]:
-		return []
+	# 首尾都在地面层时只搜索地面网格，大地图上省掉大量楼层内存与时间
+	var ground_only: bool = floors > 1 and sf == 0 and gf == 0
+	var si: int = start.y * n + start.x if ground_only else sf * n2 + start.y * n + start.x
+	var gi: int = goal.y * n + goal.x if ground_only else gf * n2 + goal.y * n + goal.x
+	if comp.size() == floors * n2:
+		var csi: int = sf * n2 + start.y * n + start.x
+		var cgi: int = gf * n2 + goal.y * n + goal.x
+		if comp[csi] != comp[cgi]:
+			return []
 
 	# 同目标短时间缓存：一群士兵去同一个去处时，第一个算完，后面的直接接驳
 	if _cache_goal == gi and Time.get_ticks_msec() - _cache_t < 6000 and _cache_path.size() > 0:
@@ -259,7 +267,7 @@ func find_path(a: Vector3, b: Vector3) -> Array:
 				if spliced.size() > 0:
 					return spliced
 
-	var total: int = floors * n2
+	var total: int = n2 if ground_only else floors * n2
 	var open: Array = []
 	var came := PackedInt32Array()
 	came.resize(total)
@@ -273,7 +281,7 @@ func find_path(a: Vector3, b: Vector3) -> Array:
 	_heap_push(open, Vector3(_h(start, goal), 0.0, float(si)))
 	var found := -1
 	var guard := 0
-	while open.size() > 0 and guard < 150000:
+	while open.size() > 0 and guard < 300000:
 		guard += 1
 		var top: Vector3 = _heap_pop(open)
 		var ci := int(top.z)
@@ -283,11 +291,11 @@ func find_path(a: Vector3, b: Vector3) -> Array:
 		if ci == gi:
 			found = ci
 			break
-		var cf: int = ci / n2
-		var li: int = ci - cf * n2
+		var cf: int = 0 if ground_only else ci / n2
+		var li: int = ci if ground_only else ci - cf * n2
 		var cx: int = li % n
 		var cz: int = li / n
-		var fbase: int = cf * n2
+		var fbase: int = 0 if ground_only else cf * n2
 		var gci: float = gs[ci]
 		for d: Vector2i in DIRS:
 			var nx: int = cx + d.x
@@ -304,7 +312,7 @@ func find_path(a: Vector3, b: Vector3) -> Array:
 			gs[ni] = ng
 			came[ni] = ci
 			_heap_push(open, Vector3(ng + _h(Vector2i(nx, nz), goal) * H_W, -ng, float(ni)))
-		if _stairs.has(ci):
+		if not ground_only and _stairs.has(ci):
 			for tj in _stairs[ci]:
 				if closed[tj] == 1:
 					continue
