@@ -33,6 +33,8 @@ var dropped := false
 var dir := Vector3(0, 0, -1)
 var body: Node3D
 var last_hitter = null
+const MODEL_PATH := "res://assets/models/fighter.glb"
+var _prop_anim: AnimationPlayer = null
 
 
 func _ready() -> void:
@@ -41,8 +43,9 @@ func _ready() -> void:
 	add_to_group("planes")
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(8.8, 1.8, 7.2)
+	bs.size = Vector3(8.6, 2.4, 8.4)
 	cs.shape = bs
+	cs.position = Vector3(0.0, 1.2, 0.0)
 	add_child(cs)
 	_build_visual()
 	dir = Vector3(1.0 if team == 0 else -1.0, 0.0, 0.0)
@@ -72,77 +75,68 @@ func on_enter_driver(d) -> void:
 func on_exit_driver() -> void:
 	parked = true
 	fly_speed = 0.0
-	global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, 1.15, global_position.z))
+	global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, 0.02, global_position.z))
 	if body != null:
 		body.rotation.z = 0.0
 	roll_vis = 0.0
 
 
 func _build_visual() -> void:
-	var col := Color(0.50, 0.55, 0.58) if team == 0 else Color(0.42, 0.35, 0.30)
-	var skin := Mats.metal(0.9, col)
-	var dark := Mats.metal(2.0, Color(0.12, 0.13, 0.14))
+	var scene: PackedScene = load(MODEL_PATH) as PackedScene
+	if scene == null:
+		return
 	body = Node3D.new()
 	add_child(body)
-	var fus := MeshInstance3D.new()
-	var fm := BoxMesh.new()
-	fm.size = Vector3(1.1, 0.9, 6.8)
-	fus.mesh = fm
-	fus.material_override = skin
-	body.add_child(fus)
-	var nose := MeshInstance3D.new()
-	var nm := BoxMesh.new()
-	nm.size = Vector3(0.7, 0.55, 1.6)
-	nose.mesh = nm
-	nose.material_override = skin
-	nose.position = Vector3(0, 0.02, -4.0)
-	body.add_child(nose)
-	var wings := MeshInstance3D.new()
-	var wm := BoxMesh.new()
-	wm.size = Vector3(8.6, 0.16, 1.9)
-	wings.mesh = wm
-	wings.material_override = skin
-	wings.position = Vector3(0, 0.05, 0.2)
-	body.add_child(wings)
-	var tail := MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(3.0, 0.12, 1.0)
-	tail.mesh = tm
-	tail.material_override = skin
-	tail.position = Vector3(0, 0.1, 3.0)
-	body.add_child(tail)
-	var fin := MeshInstance3D.new()
-	var fnm := BoxMesh.new()
-	fnm.size = Vector3(0.14, 1.3, 1.2)
-	fin.mesh = fnm
-	fin.material_override = dark
-	fin.position = Vector3(0, 0.75, 3.1)
-	body.add_child(fin)
-	var cockpit := MeshInstance3D.new()
-	var cm := BoxMesh.new()
-	cm.size = Vector3(0.62, 0.34, 1.5)
-	cockpit.mesh = cm
-	cockpit.material_override = dark
-	cockpit.position = Vector3(0, 0.6, -1.0)
-	body.add_child(cockpit)
-	var ex := MeshInstance3D.new()
-	var em := BoxMesh.new()
-	em.size = Vector3(0.6, 0.42, 0.25)
-	ex.mesh = em
-	var emm := StandardMaterial3D.new()
-	emm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	emm.albedo_color = Color(0.45, 0.82, 1.0) if team == 0 else Color(1.0, 0.5, 0.3)
-	emm.emission_enabled = true
-	emm.emission = Color(0.45, 0.82, 1.0) if team == 0 else Color(1.0, 0.5, 0.3)
-	emm.emission_energy_multiplier = 3.0
-	ex.material_override = emm
-	ex.position = Vector3(0, 0.1, 3.5)
-	body.add_child(ex)
+	var model: Node3D = scene.instantiate() as Node3D
+	# 原始机头朝 +Z，转 180° 对齐飞行方向（-Z）；模型长 11.8m，缩到翼展约 9m
+	model.scale = Vector3(0.72, 0.72, 0.72)
+	model.rotation.y = PI
+	body.add_child(model)
+	_tint_model(model)
+	_prop_anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if _prop_anim != null and _prop_anim.has_animation("prop-spin"):
+		var an := _prop_anim.get_animation("prop-spin")
+		an.loop_mode = Animation.LOOP_LINEAR
+		_prop_anim.play("prop-spin")
+		_prop_anim.speed_scale = 0.0
+
+
+# 阵营涂装：只改机身漆面
+func _tint_model(root: Node) -> void:
+	var paint := Color(0.46, 0.52, 0.55) if team == 0 else Color(0.42, 0.34, 0.28)
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(si)
+			if mat is BaseMaterial3D:
+				var mn := String(mat.resource_name).to_lower()
+				if mn == "grass" or mn == "paint":
+					var dm := mat.duplicate() as BaseMaterial3D
+					dm.albedo_color = Color(paint.r, paint.g, paint.b, dm.albedo_color.a)
+					dm.roughness = 0.62
+					dm.metallic = 0.35
+					mi.set_surface_override_material(si, dm)
+
+
+# 螺旋桨：停放时静止，飞行时按空速转
+func _tick_prop() -> void:
+	if _prop_anim == null:
+		return
+	if parked or dead:
+		_prop_anim.speed_scale = 0.0
+		return
+	if not _prop_anim.is_playing():
+		_prop_anim.play("prop-spin")
+	var spd: float = fly_speed if (driver != null and is_instance_valid(driver)) else SPEED
+	_prop_anim.speed_scale = clampf(spd / 22.0, 0.55, 2.1)
 
 
 func _physics_process(delta: float) -> void:
 	if dead:
 		return
+	_tick_prop()
 	if world == null:
 		return
 	if driver != null and is_instance_valid(driver):
@@ -232,7 +226,7 @@ func _pilot_guns(drv) -> void:
 	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
 	var sp := 0.008
 	var d: Vector3 = (fwd + Vector3(randf_range(-sp, sp), randf_range(-sp, sp), randf_range(-sp, sp))).normalized()
-	var origin: Vector3 = global_position + fwd * 3.2 + Vector3(0.0, -0.25, 0.0)
+	var origin: Vector3 = global_position + Vector3(0.0, 1.25, 0.0) + fwd * 4.3
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + d * 280.0)
 	q.exclude = [get_rid(), drv.get_rid() if drv is CollisionObject3D else get_rid()]
 	q.collision_mask = 1
@@ -246,14 +240,15 @@ func _pilot_guns(drv) -> void:
 				col.take_damage(30.0, drv, d)
 	var right: Vector3 = global_transform.basis.x
 	if world != null:
-		world.spawn_tracer(origin - right * 1.6, endp)
-		world.spawn_tracer(origin + right * 1.6, endp)
+		world.spawn_tracer(origin - right * 1.9, endp)
+		world.spawn_tracer(origin + right * 1.9, endp)
 
 
 func _pilot_bomb(drv) -> void:
 	var fwd: Vector3 = _aim_dir(drv.yaw, drv.pitch)
 	var tp: Vector3
-	var q := PhysicsRayQueryParameters3D.create(global_position + fwd * 4.0, global_position + fwd * 4.0 + fwd * 280.0)
+	var b_start: Vector3 = global_position + Vector3(0.0, 1.3, 0.0) + fwd * 4.2
+	var q := PhysicsRayQueryParameters3D.create(b_start, b_start + fwd * 280.0)
 	q.exclude = [get_rid(), drv.get_rid() if drv is CollisionObject3D else get_rid()]
 	q.collision_mask = 1
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -296,6 +291,8 @@ func _strike_at(tp: Vector3) -> void:
 		var dp: float = p.global_position.distance_to(tp)
 		if dp < ATTACK_R:
 			p.take_damage(42.0 * (1.0 - dp / ATTACK_R * 0.5), self, Vector3.DOWN)
+	if world != null and world.has_method("damage_buildings_at"):
+		world.damage_buildings_at(tp, ATTACK_R + 4.5, 480.0, self)
 
 
 # ---------------- AI ----------------
