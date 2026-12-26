@@ -79,6 +79,18 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
+	# 优先用 Blender 精修过的吉普模型（VEH_jeep.glb，车头朝 -Z，原点在车底中心）
+	var jpath := "res://assets/models/VEH_jeep.glb"
+	if ResourceLoader.exists(jpath):
+		var jsc := load(jpath) as PackedScene
+		if jsc != null:
+			var model: Node3D = jsc.instantiate() as Node3D
+			if model != null:
+				model.scale = Vector3(0.88, 0.88, 0.88)
+				model.position = Vector3(0.0, 0.05, 0.0)
+				add_child(model)
+				_turret()
+				return
 	var camo := Mats.pbr("Ground037", 4.0, Color(0.30, 0.34, 0.24), 1.8)
 	var dark := Mats.flat(Color(0.09, 0.10, 0.09), 0.7)
 	var glass := StandardMaterial3D.new()

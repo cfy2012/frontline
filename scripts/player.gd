@@ -185,6 +185,9 @@ var muzzle_t := 0.0
 var viewmodel: Node3D
 var gun_pivot: Node3D
 var cap_shape: CollisionShape3D
+var auto_duck := false
+var _cap_probe: CapsuleShape3D
+var _cap_q: PhysicsShapeQueryParameters3D
 var bob_t := 0.0
 var hit_t := 0.0
 var step_t := 0.0
@@ -208,6 +211,13 @@ func _ready() -> void:
 	cs.position.y = 0.9
 	add_child(cs)
 	cap_shape = cs
+
+	_cap_probe = CapsuleShape3D.new()
+	_cap_probe.radius = 0.3
+	_cap_q = PhysicsShapeQueryParameters3D.new()
+	_cap_q.shape = _cap_probe
+	_cap_q.collision_mask = 1
+	_cap_q.exclude = [get_rid()]
 
 	head = Node3D.new()
 	head.position.y = 1.62
@@ -765,14 +775,94 @@ func _physics_process(delta: float) -> void:
 	velocity.x = lerp(velocity.x, wish.x, ACCEL * delta)
 	velocity.z = lerp(velocity.z, wish.z, ACCEL * delta)
 
-	head.position.y = lerp(head.position.y, 1.05 if crouching else 1.62, delta * 10.0)
+	# 楼梯间等低矮处自动低头通过
+	auto_duck = false
+	if not crouching and is_on_floor():
+		_cap_probe.height = 1.84
+		_cap_q.transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0.0, 1.0, 0.0))
+		auto_duck = not get_world_3d().direct_space_state.intersect_shape(_cap_q, 1).is_empty()
+	var ducked := crouching or auto_duck
+	head.position.y = lerp(head.position.y, 1.02 if ducked else 1.62, delta * 10.0)
 	if cap_shape != null:
 		var cap: CapsuleShape3D = cap_shape.shape
-		var want_h := 1.18 if crouching else 1.8
+		var want_h := 1.16 if ducked else 1.8
 		if absf(cap.height - want_h) > 0.01:
-			cap.height = lerp(cap.height, want_h, delta * 12.0)
+			if auto_duck or (ducked and cap.height > want_h):
+				cap.height = want_h
+			else:
+				cap.height = lerp(cap.height, want_h, delta * 12.0)
 			cap_shape.position.y = cap.height * 0.5
+	if is_on_floor():
+		_try_step_up(Vector3(velocity.x, 0.0, velocity.z) * delta)
 	move_and_slide()
+
+
+# 台阶 / 楼梯踏步自动抬升：抬高 0.45m 能过去、落下来踩着实地就迈上去
+func _try_step_up(motion: Vector3) -> void:
+	if Vector2(motion.x, motion.z).length() < 0.002:
+		return
+	if not is_on_floor():
+		return
+	var fwd := Vector3(motion.x, 0.0, motion.z)
+	var hit := KinematicCollision3D.new()
+	if not test_move(global_transform, fwd, hit):
+		return
+	if hit.get_normal().y > 0.65:
+		return
+	var max_rise := 0.40
+	var dirn := fwd.normalized()
+	var space := get_world_3d().direct_space_state
+	# 1) 直接探前方落脚面：适合楼梯踏步、门口台阶，头顶有楼板也不影响
+	for dist in [0.46, 0.56, 0.66]:
+		var pp: Vector3 = global_position + dirn * dist
+		var rq := PhysicsRayQueryParameters3D.create(pp + Vector3.UP * (max_rise + 0.06), pp + Vector3.DOWN * 0.05)
+		rq.collision_mask = 1
+		rq.exclude = [get_rid()]
+		var rh: Dictionary = space.intersect_ray(rq)
+		if rh.is_empty():
+			continue
+		if rh.normal.y < 0.7:
+			continue
+		var ny: float = rh.position.y
+		var rise: float = ny - global_position.y
+		if rise <= 0.06 or rise > max_rise:
+			continue
+		var np: Vector3 = rh.position + Vector3(0.0, 0.02, 0.0)
+		var slim_h: float = 1.2 if auto_duck else 1.76
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.38
+		cap.height = slim_h
+		var pq := PhysicsShapeQueryParameters3D.new()
+		pq.shape = cap
+		pq.transform = Transform3D(Basis.IDENTITY, np + Vector3(0.0, slim_h * 0.5 + 0.01, 0.0))
+		pq.collision_mask = 1
+		pq.exclude = [get_rid()]
+		if space.intersect_shape(pq, 1).size() > 0:
+			continue
+		global_position = np
+		velocity.y = 0.0
+		return
+	# 2) 兜底：抬高胶囊再落下（台阶边缘不规则时）
+	var hn := Vector2(fwd.x, fwd.z).normalized()
+	var probe := fwd + Vector3(hn.x, 0.0, hn.y) * 0.3
+	for lift in [0.12, 0.2, 0.28, 0.36, 0.44, 0.52, 0.58]:
+		var up_t := Transform3D(global_transform.basis, global_position + Vector3.UP * lift)
+		if test_move(up_t, probe):
+			continue
+		var ahead := Transform3D(global_transform.basis, up_t.origin + probe)
+		var land := KinematicCollision3D.new()
+		if not test_move(ahead, Vector3.DOWN * (lift + 0.08), land):
+			continue
+		if land.get_normal().y < 0.35:
+			continue
+		var ny2: float = ahead.origin.y + land.get_travel().y
+		var rise2: float = ny2 - global_position.y
+		if rise2 > 0.06 and rise2 <= max_rise:
+			var np2: Vector3 = ahead.origin + land.get_travel()
+			np2.y = ny2
+			global_position = np2
+			velocity.y = 0.0
+			return
 
 
 func try_fire() -> void:

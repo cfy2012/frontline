@@ -4251,6 +4251,178 @@ const SONGNAN_REAL_TOWERS := [
 ]
 
 
+# 可进入的教学楼室内分组（campus_interior_game.glb，含走廊、教室、楼梯与楼板）
+const SONGNAN_REAL_INTERIOR := {
+	"BLD_北主楼": "INT_北主楼室内",
+	"BLD_塔楼": "INT_塔楼室内",
+	"BLD_西翼楼": "INT_西翼楼室内",
+	"BLD_东翼楼": "INT_东翼楼室内",
+	"BLD_东延楼": "INT_东延楼室内",
+	"BLD_东北附楼": "INT_东北附楼室内",
+}
+
+
+# 用网格本身生成碰撞，挂到可摧毁建筑身上：子弹命中仍由建筑扣血，塌了随建筑一起禁用
+# cut_stairs=true 时，把楼梯间上方各层楼板碰撞挖开（模型楼板原本没给楼梯留洞或留偏了）
+func _add_mesh_collider(body: StaticBody3D, mi: MeshInstance3D, world_offset: Vector3, cut_stairs := false) -> void:
+	if mi == null or mi.mesh == null:
+		return
+	var shape: ConcavePolygonShape3D
+	if cut_stairs:
+		shape = _interior_trimesh(mi.mesh)
+	else:
+		shape = mi.mesh.create_trimesh_shape()
+	if shape == null:
+		return
+	shape.backface_collision = true
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	cs.transform = Transform3D(Basis.IDENTITY, world_offset - body.position)
+	body.add_child(cs)
+
+
+var mi_zone_dbg := ""
+
+func _clip_poly_xz(poly: Array, axis: int, val: float, keep_less: bool) -> Array:
+	var out: Array = []
+	var n: int = poly.size()
+	for i in range(n):
+		var pa: Vector3 = poly[i]
+		var pb: Vector3 = poly[(i + 1) % n]
+		var av: float = pa.x if axis == 0 else pa.z
+		var bv: float = pb.x if axis == 0 else pb.z
+		var ain: bool = (av <= val) if keep_less else (av >= val)
+		var bin: bool = (bv <= val) if keep_less else (bv >= val)
+		if ain:
+			out.append(pa)
+		if ain != bin:
+			var t: float = (val - av) / (bv - av)
+			out.append(pa.lerp(pb, t))
+	return out
+
+
+# 挖掉水平楼板在楼梯间区块内的部分：大三角面按区块矩形做半平面裁切，保留区块外的碎片
+func _cut_zone_from_poly(poly: Array, zr: Rect2) -> Array:
+	var res: Array = []
+	for mode in [0, 1, 2, 3]:
+		var part: Array
+		match mode:
+			0: part = _clip_poly_xz(poly, 0, zr.position.x, true)
+			1: part = _clip_poly_xz(poly, 0, zr.end.x, false)
+			2: part = _clip_poly_xz(poly, 1, zr.position.y, true)
+			_: part = _clip_poly_xz(poly, 1, zr.end.y, false)
+		if part.size() >= 3:
+			res.append(part)
+	return res
+
+
+func _poly_xz_aabb(poly: Array) -> Rect2:
+	var r := Rect2(Vector2(poly[0].x, poly[0].z), Vector2.ZERO)
+	for p in poly:
+		r = r.expand(Vector2(p.x, p.z))
+	return r
+
+
+func _interior_trimesh(mesh: Mesh) -> ConcavePolygonShape3D:
+	var faces: PackedVector3Array = mesh.get_faces()
+	var n_tri: int = faces.size() / 3
+	# 1) 找一层里楼梯/楼梯栏杆所在的平面区块（2m 网格聚类）
+	var cells := {}
+	var tri_y := PackedFloat32Array()
+	tri_y.resize(n_tri)
+	var tri_kind := PackedByteArray()
+	tri_kind.resize(n_tri)
+	for i in range(n_tri):
+		var a: Vector3 = faces[i * 3]
+		var b: Vector3 = faces[i * 3 + 1]
+		var c: Vector3 = faces[i * 3 + 2]
+		var cy: float = (a.y + b.y + c.y) / 3.0
+		tri_y[i] = cy
+		var ny: float = absf((b - a).cross(c - a).normalized().y)
+		var kind := 0
+		if ny > 0.8:
+			kind = 1  # 水平面（楼板/踏步）
+		elif ny > 0.2 and ny < 0.75:
+			kind = 2  # 斜面（梯段斜板、扶手）
+		tri_kind[i] = kind
+		# 楼梯只在 1F 以上、2F 以下这一段识别（踏步、扶手）
+		if cy > 1.05 and cy < 3.0 and kind != 0:
+			var hi_x: float = maxf(a.x, maxf(b.x, c.x))
+			var hi_z: float = maxf(a.z, maxf(b.z, c.z))
+			var lo_x: float = minf(a.x, minf(b.x, c.x))
+			var lo_z: float = minf(a.z, minf(b.z, c.z))
+			if hi_x - lo_x < 3.0 and hi_z - lo_z < 3.0:
+				var k := Vector2i(int(floor((a.x + b.x + c.x) / 6.0)), int(floor((a.z + b.z + c.z) / 6.0)))
+				var rr := Rect2(Vector2(lo_x, lo_z), Vector2(hi_x - lo_x, hi_z - lo_z))
+				if cells.has(k):
+					cells[k] = (cells[k] as Rect2).merge(rr)
+				else:
+					cells[k] = rr
+	# 相邻格子合并成楼梯间区块
+	var zones: Array = []
+	var seen := {}
+	for k in cells.keys():
+		if seen.has(k):
+			continue
+		var grp: Array = [k]
+		seen[k] = true
+		var qi := 0
+		while qi < grp.size():
+			var cur: Vector2i = grp[qi]
+			qi += 1
+			for dx in [-1, 0, 1]:
+				for dz in [-1, 0, 1]:
+					var nb := Vector2i(cur.x + dx, cur.y + dz)
+					if cells.has(nb) and not seen.has(nb):
+						seen[nb] = true
+						grp.append(nb)
+		if grp.size() >= 2:
+			var r: Rect2 = cells[grp[0]]
+			for g in grp:
+				r = r.merge(cells[g])
+			if r.size.x >= 1.0 and r.size.y >= 1.0:
+				zones.append(r.grow(0.2))
+	var out := PackedVector3Array()
+	if zones.is_empty():
+		return mesh.create_trimesh_shape()
+	# 2) 楼板标高（0.86 + 3.9k）的水平三角面：与楼梯间区块相交就裁掉区块内部分
+	for i in range(n_tri):
+		var a2: Vector3 = faces[i * 3]
+		var b2: Vector3 = faces[i * 3 + 1]
+		var c2: Vector3 = faces[i * 3 + 2]
+		if tri_kind[i] == 1 and tri_y[i] > 4.0:
+			var kf: float = round((tri_y[i] - 0.86) / 3.9)
+			if kf >= 1.0 and absf(tri_y[i] - (0.86 + kf * 3.9)) < 0.3:
+				var polys: Array = [[a2, b2, c2]]
+				for zr in zones:
+					var nxt: Array = []
+					var any_cut := false
+					for poly in polys:
+						var bb: Rect2 = _poly_xz_aabb(poly)
+						if not bb.intersects(zr):
+							nxt.append(poly)
+						else:
+							any_cut = true
+							for piece in _cut_zone_from_poly(poly, zr):
+								nxt.append(piece)
+					polys = nxt
+					if any_cut and polys.is_empty():
+						break
+				for poly in polys:
+					var m: int = poly.size()
+					for j in range(1, m - 1):
+						out.append(poly[0])
+						out.append(poly[j])
+						out.append(poly[j + 1])
+				continue
+		out.append(a2)
+		out.append(b2)
+		out.append(c2)
+	var sh := ConcavePolygonShape3D.new()
+	sh.set_faces(out)
+	return sh
+
+
 func _glb_static_box(cx: float, cz: float, w: float, d: float, h: float) -> void:
 	var body := StaticBody3D.new()
 	body.add_child(_block_collision(w, h, d))
@@ -4289,6 +4461,20 @@ func _build_songnan_real() -> void:
 	for c in root_node.get_children():
 		if c is MeshInstance3D:
 			groups[String(c.name)] = c
+	# 教学楼室内：走廊、教室、楼梯、楼板（自带内嵌贴图），与外壳同一坐标
+	var int_groups := {}
+	var ips: PackedScene = load("res://assets/models/campus_interior_game.glb") as PackedScene
+	if ips != null:
+		var int_root: Node3D = ips.instantiate() as Node3D
+		if int_root != null:
+			int_root.name = "SongnanInterior"
+			add_child(int_root)
+			int_root.position = Vector3(0.0, 0.06, 0.0)
+			for c in int_root.get_children():
+				if c is MeshInstance3D:
+					var imi: MeshInstance3D = c
+					imi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+					int_groups[String(imi.name)] = imi
 	for gname in groups.keys():
 		var mi: MeshInstance3D = groups[gname]
 		if gname == "ZF_地面道路" or gname == "ZF_操场":
@@ -4314,9 +4500,21 @@ func _build_songnan_real() -> void:
 			bd.tint = bd_cfg[7]
 			bd.hollow = false
 			bd.visuals.append(mi)
-			bd.add_child(_block_collision(w, h, d))
-			bd.position = Vector3(cx, h * 0.5, cz)
-			add_child(bd)
+			var inner: MeshInstance3D = null
+			if SONGNAN_REAL_INTERIOR.has(gname) and int_groups.has(SONGNAN_REAL_INTERIOR[gname]):
+				inner = int_groups[SONGNAN_REAL_INTERIOR[gname]]
+			if inner != null:
+				# 可进楼：外壳与室内都用真实网格碰撞，整栋盒碰撞拆掉
+				bd.visuals.append(inner)
+				bd.hollow = true
+				bd.position = Vector3(cx, h * 0.5, cz)
+				add_child(bd)
+				_add_mesh_collider(bd, mi, Vector3(0.0, 0.06, 0.0))
+				_add_mesh_collider(bd, inner, Vector3(0.0, 0.06, 0.0), true)
+			else:
+				bd.add_child(_block_collision(w, h, d))
+				bd.position = Vector3(cx, h * 0.5, cz)
+				add_child(bd)
 			buildings.append(bd)
 			obstacles.append(Rect2(Vector2(cx, cz), Vector2(w, d)))
 	# 校门内影壁与看台、周边住宅的碰撞和寻路障碍
