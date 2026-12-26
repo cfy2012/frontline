@@ -43,7 +43,7 @@ static func def(id: String) -> Dictionary:
 				"ambient": 0.36,
 				"exposure": 1.05,
 				"saturation": 1.14,
-				"ground": ["Asphalt033", 0.08, Color(0.52, 0.51, 0.50)],
+				"ground": ["Asphalt021", 0.22, Color(0.55, 0.55, 0.56)],
 				"vehicles": [Vector3(205.0, 1.0, 892.0), Vector3(278.0, 1.0, 892.0)],
 			}
 		"oldtown":

@@ -193,6 +193,8 @@ var s_reload: AudioStreamPlayer
 var s_hit: AudioStreamPlayer
 var s_step: AudioStreamPlayer
 var s_empty: AudioStreamPlayer
+var shake_t := 0.0
+var shake_amp := 0.0
 
 
 func _ready() -> void:
@@ -571,7 +573,19 @@ func exit_vehicle(force: bool = false) -> void:
 		dead = false
 
 
+func add_shake(amp: float, dur: float) -> void:
+	shake_amp = maxf(shake_amp if shake_t > 0.0 else 0.0, amp)
+	shake_t = maxf(shake_t, dur)
+
+
 func _process(delta: float) -> void:
+	var sh := Vector3.ZERO
+	if shake_t > 0.0:
+		shake_t -= delta
+		var k: float = clampf(shake_t / 0.5, 0.0, 1.0) * shake_amp
+		sh = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * k
+		if shake_t <= 0.0:
+			shake_amp = 0.0
 	if dead:
 		if viewmodel:
 			viewmodel.visible = false
@@ -630,6 +644,7 @@ func _process(delta: float) -> void:
 		var cam_pos: Vector3 = anchor - dir3 * dist_back + Vector3(0.0, up_h, 0.0)
 		if cam_pos.y < 0.5:
 			cam_pos.y = 0.5
+		cam_pos += sh
 		cam.global_transform = Transform3D(Basis.IDENTITY, cam_pos)
 		var look_pt: Vector3 = anchor + dir3 * 40.0
 		if cam_pos.distance_to(look_pt) > 0.2:
@@ -647,6 +662,8 @@ func _process(delta: float) -> void:
 	var sprinting_now: bool = ((Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_physical_key_pressed(KEY_W)) or (touch_on and GS.touch.move.y > 0.86)) and velocity.length() > 6.0
 	var target_fov: float = float(w["ads_fov"]) if aiming else (88.0 if sprinting_now else 80.0)
 	cam.fov = lerp(cam.fov, target_fov, delta * (15.0 if aiming else 8.0))
+	if cam != null:
+		cam.position = sh
 	if guard_t > 0.0:
 		guard_t -= delta
 	if hurt_t > 0.0:

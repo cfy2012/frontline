@@ -32,6 +32,16 @@ static func pbr(dir: String, uv: float, tint := Color(1, 1, 1), nscale := 1.0, r
 	return m
 
 
+static func pbr_metal(dir: String, uv: float, tint := Color(1, 1, 1), metallic := 0.6, nscale := 1.3) -> StandardMaterial3D:
+	var m := pbr(dir, uv, tint, nscale)
+	var mt := tex(dir, "Metalness")
+	if mt:
+		m.metallic_texture = mt
+		m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE
+	m.metallic = metallic
+	return m
+
+
 static func metal(uv := 2.0, tint := Color(1, 1, 1), metallic := 0.45) -> StandardMaterial3D:
 	var m := pbr("Metal032", uv, tint)
 	m.metallic = metallic

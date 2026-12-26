@@ -524,7 +524,7 @@ func _build_river_ground(ground_mat: Material) -> void:
 	water.position = Vector3(0, wy, (z0 + z1) * 0.5)
 	add_child(water)
 	# 驳岸挡墙：除两座桥的开口外，沿河沿连续封住，防止人和车直接开进江里
-	var stone := Mats.pbr("Concrete034", 0.9, Color(0.52, 0.50, 0.47), 1.6)
+	var stone := Mats.pbr("Rock030", 0.26, _hb_tex_tint("Rock030", Color(0.52, 0.50, 0.45), 1.0), 1.6)
 	var gaps := [[main_x - main_w * 0.5 - 1.0, main_x + main_w * 0.5 + 1.0], [alt_x - alt_w * 0.5 - 1.0, alt_x + alt_w * 0.5 + 1.0]]
 	for edge in [z0 - 0.45, z1 + 0.45]:
 		var xs: float = -map_half - 40.0
@@ -579,6 +579,57 @@ func _collect_obstacles(root: Node) -> void:
 				obstacles.append(Rect2(Vector2(p.x, p.z), Vector2(sx, sz)))
 
 
+const HB_TEX_AVG := {
+	"Plaster001": Color(0.843, 0.827, 0.812),
+	"Bricks051": Color(0.655, 0.439, 0.365),
+	"Bricks097": Color(0.522, 0.416, 0.329),
+	"Rock030": Color(0.314, 0.302, 0.271),
+	"CorrugatedSteel005": Color(0.60, 0.608, 0.62),
+	"MetalPlates013": Color(0.357, 0.329, 0.318),
+	"Concrete034": Color(0.72, 0.72, 0.72),
+	"Concrete016": Color(0.494, 0.514, 0.529),
+	"RoofingTiles015A": Color(0.404, 0.361, 0.384),
+	"PavingStones128": Color(0.624, 0.604, 0.553),
+	"PavingStones152": Color(0.514, 0.416, 0.357),
+	"Rust009": Color(0.549, 0.298, 0.153),
+	"Planks037A": Color(0.310, 0.239, 0.176),
+	"Grass004": Color(0.376, 0.427, 0.188),
+	"Asphalt021": Color(0.376, 0.376, 0.361),
+}
+
+
+# 让贴图平均色压到目标色：tint = 目标色 / 贴图均色
+func _hb_tex_tint(tex: String, col: Color, gain := 1.0) -> Color:
+	var a: Color = HB_TEX_AVG.get(tex, Color(0.7, 0.7, 0.7))
+	return Color(clampf(col.r * gain / maxf(a.r, 0.05), 0.0, 2.4), clampf(col.g * gain / maxf(a.g, 0.05), 0.0, 2.4), clampf(col.b * gain / maxf(a.b, 0.05), 0.0, 2.4))
+
+
+# 哈尔滨城市楼群：按色系分配真实 PBR 外墙贴图
+func _hb_block_mat(col: Color, tag: String, idx: int) -> Material:
+	if tag == "tower":
+		return Mats.pbr("Plaster001", 0.16, _hb_tex_tint("Plaster001", col, 1.0), 1.1)
+	if tag == "dark":
+		var dm := Mats.pbr_metal("MetalPlates013", 0.16, _hb_tex_tint("MetalPlates013", Color(0.30, 0.31, 0.33), 1.0), 0.55, 1.2)
+		return dm
+	if col.b > col.r * 1.25 and col.r < 0.30:
+		# 玻璃幕墙：冷色金属板 + 高金属度低粗糙
+		var gm := Mats.pbr_metal("MetalPlates013", 0.10, _hb_tex_tint("MetalPlates013", Color(col.r * 1.5, col.g * 1.5, col.b * 1.6), 1.0), 0.78, 1.0)
+		gm.roughness = 0.30
+		return gm
+	var mx: float = maxf(col.r, maxf(col.g, col.b))
+	var mn: float = minf(col.r, minf(col.g, col.b))
+	var sat: float = (mx - mn) / maxf(mx, 0.001)
+	if col.r > col.g * 1.18 and col.r > col.b * 1.28:
+		var bt := "Bricks051" if idx % 2 == 0 else "Bricks097"
+		return Mats.pbr(bt, 0.30, _hb_tex_tint(bt, col, 1.1), 1.4)
+	if mx < 0.30:
+		return Mats.pbr("Rock030", 0.22, _hb_tex_tint("Rock030", col, 1.15), 1.3)
+	if sat < 0.12:
+		var ct := "Concrete034" if idx % 2 == 0 else "Concrete016"
+		return Mats.pbr(ct, 0.22, _hb_tex_tint(ct, col, 1.1), 1.2)
+	return Mats.pbr("Plaster001", 0.17, _hb_tex_tint("Plaster001", col, 1.05), 1.0)
+
+
 func _add_block(b: Array, idx: int) -> void:
 	var x: float = b[0]
 	var z: float = b[1]
@@ -597,7 +648,9 @@ func _add_block(b: Array, idx: int) -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(w, h, d)
 	mi.mesh = bm
-	if idx % 5 == 3:
+	if map_def.get("gen", "") == "harbin" and not GS.edit_mode:
+		mi.material_override = _hb_block_mat(col, tag, idx)
+	elif idx % 5 == 3:
 		mi.material_override = Mats.metal(0.5, Color(0.42, 0.43, 0.45))
 	else:
 		var dir := "Concrete034" if idx % 2 == 0 else "Concrete016"
@@ -928,7 +981,10 @@ func _decorate(x: float, z: float, w: float, d: float, h: float) -> void:
 	var cap_bm := BoxMesh.new()
 	cap_bm.size = Vector3(w + 0.24, 0.22, d + 0.24)
 	cap_mi.mesh = cap_bm
-	cap_mi.material_override = trim_mat
+	if map_def.get("gen", "") == "harbin" and h <= 26.0:
+		cap_mi.material_override = Mats.pbr("RoofingTiles015A", 0.35, _hb_tex_tint("RoofingTiles015A", Color(0.46, 0.30, 0.26), 1.0), 1.3)
+	else:
+		cap_mi.material_override = trim_mat
 	cap_mi.position = Vector3(x, h + 0.02, z)
 	add_child(cap_mi)
 
@@ -2817,7 +2873,97 @@ func ground_height_at(p: Vector3) -> float:
 	return 0.0
 
 
+func play_boom(pos: Vector3, big := true) -> void:
+	var path := "res://assets/audio/collapse.wav" if big else "res://assets/audio/boom.wav"
+	if not ResourceLoader.exists(path):
+		return
+	if _boom_stream == null:
+		_boom_stream = load(path)
+	var p := AudioStreamPlayer3D.new()
+	p.stream = _boom_stream
+	p.max_distance = 340.0
+	p.unit_size = 38.0
+	p.volume_db = 3.0 if big else -1.0
+	add_child(p)
+	p.global_position = pos
+	p.play()
+	p.finished.connect(p.queue_free)
+	var pl = player
+	if pl != null and is_instance_valid(pl) and pl.has_method("add_shake"):
+		var d: float = pl.global_position.distance_to(pos)
+		var rng_r: float = 95.0 if big else 65.0
+		if d < rng_r:
+			pl.add_shake((1.0 - d / rng_r) * (0.55 if big else 0.28), 0.75)
+
+
+func _hb_splash(pos: Vector3) -> void:
+	if _splash_mat == null:
+		_splash_mat = StandardMaterial3D.new()
+		_splash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_splash_mat.albedo_color = Color(0.78, 0.86, 0.90, 0.62)
+		_splash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for i in range(10):
+		var c := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = randf_range(0.5, 1.0)
+		cm.bottom_radius = randf_range(1.0, 1.8)
+		cm.height = randf_range(6.0, 14.0)
+		cm.radial_segments = 8
+		c.mesh = cm
+		c.material_override = _splash_mat
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(c)
+		c.global_position = pos + Vector3(randf_range(-9.0, 9.0), 2.5, randf_range(-7.0, 7.0))
+		var tw := c.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(c, "position:y", c.position.y + randf_range(6.0, 13.0), 0.9).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(c, "scale", Vector3(1.6, 0.6, 1.6), 0.9)
+		tw.tween_property(c, "transparency", 1.0, 0.95)
+		tw.chain().tween_callback(c.queue_free)
+	var ring := MeshInstance3D.new()
+	var rm := TorusMesh.new()
+	rm.inner_radius = 0.8
+	rm.outer_radius = 1.15
+	rm.rings = 28
+	ring.mesh = rm
+	ring.material_override = _splash_mat
+	ring.scale = Vector3(4.0, 0.35, 4.0)
+	add_child(ring)
+	ring.global_position = pos + Vector3(0, 0.15, 0)
+	var rt := ring.create_tween()
+	rt.set_parallel(true)
+	rt.tween_property(ring, "scale", Vector3(22.0, 0.2, 22.0), 1.4).set_ease(Tween.EASE_OUT)
+	rt.tween_property(ring, "transparency", 1.0, 1.4)
+	rt.chain().tween_callback(ring.queue_free)
+
+
 func _boom(pos: Vector3, r: float) -> void:
+	play_boom(pos, r > 14.0)
+	# 地面冲击波尘环
+	var ring := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 1.0
+	cm.height = 0.35
+	cm.radial_segments = 24
+	ring.mesh = cm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.albedo_color = Color(0.72, 0.68, 0.60, 0.42)
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring.material_override = rm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring)
+	var gy: float = pos.y
+	if pos.y < 0.2 and is_water_point(pos) and pos.z >= float(river_cfg.get("z0", 250.0)) and pos.z <= float(river_cfg.get("z1", 570.0)) and absf(pos.x - float(river_cfg.get("main_x", 241.6))) < float(river_cfg.get("main_w", 26.0)):
+		gy = 0.0
+	ring.global_position = Vector3(pos.x, gy + 0.35, pos.z)
+	ring.scale = Vector3(1.0, 1.0, 1.0)
+	var rt := ring.create_tween()
+	rt.set_parallel(true)
+	rt.tween_property(ring, "scale", Vector3(r * 1.35, 1.0, r * 1.35), 0.55).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	rt.tween_property(ring, "transparency", 1.0, 0.55)
+	rt.chain().tween_callback(ring.queue_free)
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = r * 0.30
@@ -2885,6 +3031,7 @@ func _collapse_bridge_seg(s: Dictionary, from = null) -> void:
 	_boom(Vector3(main_x, 0.8, float(s.zc)), 20.0)
 	_boom(Vector3(main_x - 6.0, 0.5, float(s.zc) + 6.0), 12.0)
 	_boom(Vector3(main_x + 6.0, 0.5, float(s.zc) - 5.0), 12.0)
+	_hb_splash(Vector3(main_x, float(river_cfg.get("y", -3.4)), float(s.zc)))
 	feed_msg("桥面被炸塌  跨江大桥中断  可从东侧备用桥绕行")
 	if from == player:
 		add_score(200)
@@ -2911,6 +3058,8 @@ func _retreat_front() -> void:
 
 # ================= 哈尔滨战役：城市级大图 =================
 var _hb_i := 300
+var _boom_stream: AudioStream = null
+var _splash_mat: StandardMaterial3D = null
 var _hb_mats: Dictionary = {}
 
 
@@ -3122,7 +3271,7 @@ func _build_harbin_city() -> void:
 
 
 func _hb_roads() -> void:
-	var asphalt := Mats.pbr("Asphalt033", 0.08, Color(0.62, 0.62, 0.63))
+	var asphalt := Mats.pbr("Asphalt021", 0.26, _hb_tex_tint("Asphalt021", Color(0.44, 0.44, 0.45), 1.0), 1.3)
 	var white := Mats.flat(Color(0.86, 0.86, 0.82), 0.9)
 	# 松北大道：桥南段与桥北段
 	_flat_strip(Vector3(241.6, 0.012, 762.0), Vector3(20.0, 0.02, 386.0), asphalt)
@@ -3131,7 +3280,7 @@ func _hb_roads() -> void:
 	for cz in [705.0, -258.0, -496.0, -722.0, -922.0]:
 		_flat_strip(Vector3(241.6, 0.011, cz), Vector3(420.0, 0.02, 12.0), asphalt)
 	# 中央大街石板路
-	_flat_strip(Vector3(241.6, 0.016, -608.0), Vector3(15.0, 0.022, 204.0), Mats.flat(Color(0.56, 0.50, 0.44), 0.92))
+	_flat_strip(Vector3(241.6, 0.016, -608.0), Vector3(15.0, 0.022, 204.0), Mats.pbr("PavingStones128", 0.30, _hb_tex_tint("PavingStones128", Color(0.62, 0.55, 0.48), 1.0), 1.5))
 	# 大转盘环岛沥青圆盘
 	var disc := MeshInstance3D.new()
 	var dcm := CylinderMesh.new()
@@ -3163,7 +3312,7 @@ func _hb_roads() -> void:
 		tr.position = Vector3(241.6, 0.034, 200.0)
 		add_child(tr)
 	# 桥南桥北引道两侧人行道
-	var pave := Mats.pbr("Concrete016", 0.9, Color(0.60, 0.59, 0.55), 1.4)
+	var pave := Mats.pbr("PavingStones152", 0.32, _hb_tex_tint("PavingStones152", Color(0.62, 0.60, 0.56), 1.0), 1.4)
 	_flat_strip(Vector3(230.2, 0.022, 762.0), Vector3(2.6, 0.03, 386.0), pave)
 	_flat_strip(Vector3(253.0, 0.022, 762.0), Vector3(2.6, 0.03, 386.0), pave)
 	_flat_strip(Vector3(230.2, 0.022, -350.0), Vector3(2.6, 0.03, 1200.0), pave)
@@ -3178,10 +3327,10 @@ func _hb_bridge() -> void:
 	var main_w: float = float(river_cfg.get("main_w", 26.0))
 	var alt_x: float = float(river_cfg.get("alt_x", 430.0))
 	var alt_w: float = float(river_cfg.get("alt_w", 12.0))
-	var deck_mat := Mats.pbr("Concrete034", 0.8, Color(0.52, 0.51, 0.49), 1.5)
-	var asphalt := Mats.pbr("Asphalt033", 0.08, Color(0.64, 0.64, 0.65))
+	var deck_mat := Mats.pbr("Concrete034", 0.22, _hb_tex_tint("Concrete034", Color(0.52, 0.51, 0.49), 1.0), 1.5)
+	var asphalt := Mats.pbr("Asphalt021", 0.28, _hb_tex_tint("Asphalt021", Color(0.46, 0.46, 0.47), 1.0), 1.3)
 	var white := Mats.flat(Color(0.88, 0.88, 0.84), 0.9)
-	var steel := Mats.metal(0.6, Color(0.24, 0.27, 0.28))
+	var steel := Mats.pbr_metal("MetalPlates013", 0.22, _hb_tex_tint("MetalPlates013", Color(0.26, 0.29, 0.30), 1.0), 0.55, 1.4)
 	var red := Mats.metal(0.6, Color(0.52, 0.16, 0.12))
 	# ---------- 主桥：六段可炸塌的桥面 + 两侧钢桁架 ----------
 	var seg_n := 6
@@ -3220,7 +3369,7 @@ func _hb_bridge() -> void:
 			var wb := BoxMesh.new()
 			wb.size = Vector3(2.6, 0.22, seg_len - 0.04)
 			walk.mesh = wb
-			walk.material_override = Mats.pbr("Concrete016", 0.9, Color(0.64, 0.63, 0.60), 1.4)
+			walk.material_override = Mats.pbr("PavingStones152", 0.34, _hb_tex_tint("PavingStones152", Color(0.64, 0.62, 0.58), 1.0), 1.4)
 			walk.position = Vector3(sx * (main_w * 0.5 - 1.5), 0.11, 0)
 			node.add_child(walk)
 			for hy in [0.62, 1.18]:
@@ -3300,7 +3449,7 @@ func _hb_bridge() -> void:
 	var adb := BoxMesh.new()
 	adb.size = Vector3(alt_w, 1.1, alen)
 	ad.mesh = adb
-	ad.material_override = Mats.metal(0.8, Color(0.34, 0.33, 0.31))
+	ad.material_override = Mats.pbr_metal("CorrugatedSteel005", 0.30, _hb_tex_tint("CorrugatedSteel005", Color(0.40, 0.38, 0.36), 1.0), 0.5, 1.4)
 	ad.position = Vector3(0, -0.52, 0)
 	alt_body.add_child(ad)
 	var acs := CollisionShape3D.new()
@@ -3333,7 +3482,7 @@ func _toBeamV(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
 
 
 func _hb_yayuan() -> void:
-	var brick := Mats.pbr("Concrete034", 0.9, Color(0.48, 0.18, 0.13), 1.6)
+	var brick := Mats.pbr("Bricks051", 0.34, _hb_tex_tint("Bricks051", Color(0.46, 0.17, 0.13), 1.0), 1.5)
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
 	var c1 := Color(0.74, 0.66, 0.54)
@@ -3382,8 +3531,8 @@ func _hb_yayuan() -> void:
 
 
 func _hb_approach() -> void:
-	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
-	var steel := Mats.metal(1.2, Color(0.22, 0.24, 0.26))
+	var concrete := Mats.pbr("Concrete016", 0.22, _hb_tex_tint("Concrete016", Color(0.62, 0.60, 0.56), 1.0), 1.4)
+	var steel := Mats.pbr_metal("MetalPlates013", 0.2, _hb_tex_tint("MetalPlates013", Color(0.22, 0.24, 0.26), 1.0), 0.55, 1.3)
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var c1 := Color(0.62, 0.58, 0.52)
 	var c2 := Color(0.52, 0.48, 0.44)
@@ -3424,10 +3573,10 @@ func _hb_approach() -> void:
 
 
 func _hb_roundabout() -> void:
-	var stone := Mats.pbr("Concrete034", 0.9, Color(0.60, 0.58, 0.55), 1.5)
-	var grass := Mats.flat(Color(0.17, 0.38, 0.16), 0.95)
+	var stone := Mats.pbr("Concrete034", 0.22, _hb_tex_tint("Concrete034", Color(0.60, 0.58, 0.55), 1.0), 1.5)
+	var grass := Mats.pbr("Grass004", 0.16, _hb_tex_tint("Grass004", Color(0.26, 0.44, 0.20), 1.0), 1.1)
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
-	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
+	var concrete := Mats.pbr("Concrete016", 0.22, _hb_tex_tint("Concrete016", Color(0.62, 0.60, 0.56), 1.0), 1.4)
 	# 环岛绿心
 	_hb_res(Vector3(241.6, 0.0, 200.0), 10.8, 0.42, grass)
 	var curb := MeshInstance3D.new()
@@ -3491,7 +3640,7 @@ func _hb_xingguangyao() -> void:
 	_hb_add(108.0, -330.0, 18.0, 30.0, 34.0, Color(0.60, 0.56, 0.50), "tower")
 	_hb_add(378.0, -330.0, 18.0, 30.0, 38.0, Color(0.62, 0.58, 0.52), "tower")
 	# 广场入口牌楼
-	var steel := Mats.metal(0.8, Color(0.18, 0.20, 0.22))
+	var steel := Mats.pbr_metal("MetalPlates013", 0.22, _hb_tex_tint("MetalPlates013", Color(0.22, 0.24, 0.27), 1.0), 0.6, 1.3)
 	for gx in [222.6, 260.6]:
 		_flat_strip(Vector3(gx, 4.4, -262.0), Vector3(2.2, 8.8, 2.2), steel)
 	_flat_strip(Vector3(241.6, 9.2, -262.0), Vector3(40.0, 1.4, 2.2), steel)
@@ -3503,7 +3652,7 @@ func _hb_xingguangyao() -> void:
 	_flat_strip(Vector3(241.6, 9.3, -263.2), Vector3(32.0, 1.1, 0.2), led)
 	_place_label("星光耀广场", Vector3(241.6, 9.3, -263.4), 0.0, 200, 0.016, Color(0.94, 0.96, 1.0))
 	# 广场铺装
-	_flat_strip(Vector3(241.6, 0.016, -336.0), Vector3(58.0, 0.02, 118.0), Mats.pbr("Concrete034", 0.9, Color(0.58, 0.57, 0.55), 1.5))
+	_flat_strip(Vector3(241.6, 0.016, -336.0), Vector3(58.0, 0.02, 118.0), Mats.pbr("PavingStones128", 0.22, _hb_tex_tint("PavingStones128", Color(0.60, 0.58, 0.56), 1.0), 1.5))
 	# 中央喷泉（发光水柱）
 	_hb_res(Vector3(241.6, 0.0, -348.0), 5.2, 0.7, Mats.pbr("Concrete034", 0.9, Color(0.62, 0.60, 0.58), 1.5))
 	var pool := _hb_res(Vector3(241.6, 0.62, -348.0), 4.7, 0.08, Mats.flat(Color(0.12, 0.42, 0.56), 0.08, 0.5))
@@ -3532,8 +3681,8 @@ func _hb_xingguangyao() -> void:
 	_sandbag_line(Vector3(236.0, 0.0, -362.0), 20.0, 6, sand)
 	_barrier(Vector3(252.0, 0.0, -292.0), 0.0, 3.6, 0.6, 1.25, concrete)
 	_barrier(Vector3(230.0, 0.0, -380.0), 90.0, 3.2, 0.6, 1.25, concrete)
-	var rust := Mats.metal(3.0, Color(0.30, 0.26, 0.22))
-	var steelc := Mats.metal(5.0, Color(0.34, 0.35, 0.36))
+	var rust := Mats.pbr_metal("Rust009", 0.35, _hb_tex_tint("Rust009", Color(0.42, 0.26, 0.16), 1.0), 0.35, 1.4)
+	var steelc := Mats.pbr_metal("CorrugatedSteel005", 0.32, _hb_tex_tint("CorrugatedSteel005", Color(0.36, 0.40, 0.44), 1.0), 0.55, 1.4)
 	_container(Vector3(219.0, 0.0, -292.0), 4.0, rust)
 	_container(Vector3(264.0, 0.0, -372.0), 94.0, steelc)
 	_hb_car(Vector3(230.4, 0.0, -344.0), 0.0, Color(0.74, 0.74, 0.72))
@@ -3547,8 +3696,9 @@ func _hb_xingguangyao() -> void:
 
 func _hb_central_street() -> void:
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
-	var brick := Mats.pbr("Concrete034", 0.9, Color(0.44, 0.16, 0.12), 1.6)
+	var brick := Mats.pbr("Bricks097", 0.32, _hb_tex_tint("Bricks097", Color(0.44, 0.17, 0.13), 1.0), 1.5)
 	var rail := Mats.metal(0.5, Color(0.22, 0.23, 0.24))
+	var wood := Mats.pbr("Planks037A", 0.45, _hb_tex_tint("Planks037A", Color(0.36, 0.25, 0.16), 1.0), 1.3)
 	var colors := [
 		Color(0.72, 0.52, 0.28), Color(0.54, 0.22, 0.16), Color(0.78, 0.72, 0.58),
 		Color(0.28, 0.48, 0.46), Color(0.48, 0.46, 0.30), Color(0.40, 0.46, 0.54),
@@ -3581,8 +3731,8 @@ func _hb_central_street() -> void:
 	_planter(Vector3(232.0, 0.0, -640.0))
 	_planter(Vector3(251.0, 0.0, -672.0))
 	for bz in [-560.0, -626.0, -690.0]:
-		_flat_strip(Vector3(251.6, 0.5, bz), Vector3(0.6, 0.12, 2.6), Mats.flat(Color(0.34, 0.24, 0.16), 0.9))
-		_flat_strip(Vector3(231.6, 0.5, bz - 12.0), Vector3(0.6, 0.12, 2.6), Mats.flat(Color(0.34, 0.24, 0.16), 0.9))
+		_flat_strip(Vector3(251.6, 0.5, bz), Vector3(0.6, 0.12, 2.6), wood)
+		_flat_strip(Vector3(231.6, 0.5, bz - 12.0), Vector3(0.6, 0.12, 2.6), wood)
 	# 咖啡伞棚
 	for upos in [Vector3(231.4, 0.0, -603.0), Vector3(252.2, 0.0, -618.0), Vector3(231.4, 0.0, -660.0)]:
 		_hb_res(upos, 0.07, 2.6, rail)
@@ -3610,7 +3760,7 @@ func _hb_monument() -> void:
 	var mx := 241.6
 	var mz := -866.0
 	# 广场铺装与台阶基座
-	_flat_strip(Vector3(mx, 0.015, -846.0), Vector3(96.0, 0.02, 158.0), Mats.pbr("Concrete016", 0.9, Color(0.60, 0.59, 0.56), 1.5))
+	_flat_strip(Vector3(mx, 0.015, -846.0), Vector3(96.0, 0.02, 158.0), Mats.pbr("PavingStones128", 0.24, _hb_tex_tint("PavingStones128", Color(0.64, 0.62, 0.58), 1.0), 1.5))
 	_hb_res(Vector3(mx, 0.0, mz), 14.0, 0.55, stone)
 	_hb_res(Vector3(mx, 0.55, mz), 11.0, 0.55, light_stone)
 	_hb_res(Vector3(mx, 1.1, mz), 8.0, 0.6, stone)

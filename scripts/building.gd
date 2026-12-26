@@ -10,6 +10,10 @@ static var _s_dust_mat: StandardMaterial3D
 static var _s_rubble_mat: StandardMaterial3D
 static var _s_scorch_mat: StandardMaterial3D
 static var _s_fire_mat: StandardMaterial3D
+static var _s_spark_mat: StandardMaterial3D
+static var _s_dust_tints: Dictionary = {}
+static var _s_debris_mats: Dictionary = {}
+static var _s_rubble_tints: Dictionary = {}
 
 var world = null
 var kind := "block"
@@ -63,6 +67,47 @@ static func _ensure_res() -> void:
 	_s_fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_s_fire_mat.albedo_color = Color(1.0, 0.62, 0.22, 0.9)
 	_s_fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_s_spark_mat = StandardMaterial3D.new()
+	_s_spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_s_spark_mat.albedo_color = Color(1.0, 0.78, 0.36, 0.95)
+	_s_spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+
+func _dust_mat_for(col: Color, alpha: float) -> StandardMaterial3D:
+	var base: Color = Color(col.r, col.g, col.b).lerp(Color(0.62, 0.58, 0.52), 0.45)
+	var k: String = "%0.2f_%0.2f_%0.2f_%0.2f" % [base.r, base.g, base.b, alpha]
+	if _s_dust_tints.has(k):
+		return _s_dust_tints[k]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(base.r, base.g, base.b, alpha)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_s_dust_tints[k] = m
+	return m
+
+
+func _debris_mat_for(col: Color) -> StandardMaterial3D:
+	var base: Color = Color(col.r, col.g, col.b).darkened(0.22).lerp(Color(0.34, 0.31, 0.28), 0.35)
+	var k: String = "%0.2f_%0.2f_%0.2f" % [base.r, base.g, base.b]
+	if _s_debris_mats.has(k):
+		return _s_debris_mats[k]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = base
+	m.roughness = 0.92
+	_s_debris_mats[k] = m
+	return m
+
+
+func _rubble_mat_for(col: Color) -> StandardMaterial3D:
+	var base: Color = Color(col.r, col.g, col.b).darkened(0.35).lerp(Color(0.30, 0.28, 0.26), 0.4)
+	var k: String = "%0.2f_%0.2f_%0.2f" % [base.r, base.g, base.b]
+	if _s_rubble_tints.has(k):
+		return _s_rubble_tints[k]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = base
+	m.roughness = 0.96
+	_s_rubble_tints[k] = m
+	return m
 
 
 func take_damage(dmg: float, from = null, _dir := Vector3.ZERO) -> void:
@@ -74,6 +119,8 @@ func take_damage(dmg: float, from = null, _dir := Vector3.ZERO) -> void:
 	last_hit_by = from
 	_smoke_t = minf(_smoke_t, 0.04)
 	set_physics_process(true)
+	if dmg >= 40.0 and hp > 0.0 and world != null and is_instance_valid(world) and world.is_inside_tree():
+		_impact_fx(dmg)
 	if hp <= 0.0:
 		_collapse(from)
 
@@ -152,12 +199,202 @@ func _collapse(from = null) -> void:
 			if is_instance_valid(vv):
 				vv.visible = false
 		)
-	# 2) 尘土、废墟、火光
+	# 2) 冲击波、扬尘、碎块、废墟、火光、浓烟
+	_shockwave()
 	_dust_cloud()
+	_debris_burst()
 	_spawn_ruin()
 	_blast_fx(from)
+	_ruin_fire()
+	if world != null and is_instance_valid(world) and world.has_method("play_boom"):
+		world.play_boom(Vector3(footprint.position.x, 1.2, footprint.position.y), true)
 	# 3) 导航与单位结算
 	_apply_gameplay(from)
+
+
+# 受击反馈：墙面崩出尘团与火星
+func _impact_fx(dmg: float) -> void:
+	_ensure_res()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + str(Time.get_ticks_msec()))
+	var side: float = 1.0 if rng.randf() < 0.5 else -1.0
+	var along_x: bool = rng.randf() < 0.5
+	var fw: float = footprint.size.x
+	var fd: float = footprint.size.y
+	var hy: float = clampf(rng.randf_range(1.2, height * 0.9), 1.0, maxf(height - 0.4, 1.2))
+	var hp: Vector3
+	if along_x:
+		hp = Vector3(footprint.position.x + rng.randf_range(-0.48, 0.48) * fw, hy, footprint.position.y + side * (fd * 0.5 + 0.12))
+	else:
+		hp = Vector3(footprint.position.x + side * (fw * 0.5 + 0.12), hy, footprint.position.y + rng.randf_range(-0.48, 0.48) * fd)
+	var p := MeshInstance3D.new()
+	p.mesh = _s_mesh
+	p.material_override = _dust_mat_for(tint, 0.5)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.scale = Vector3.ONE * 1.2
+	p.position = hp
+	world.add_child(p)
+	var tw := p.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(p, "position", hp + Vector3(rng.randf_range(-1.0, 1.0), 1.6, rng.randf_range(-1.0, 1.0)), 0.9)
+	tw.tween_property(p, "scale", Vector3.ONE * 3.4, 0.9)
+	tw.tween_property(p, "transparency", 1.0, 0.95)
+	tw.chain().tween_callback(p.queue_free)
+	var sn: int = 4 if dmg >= 60.0 else 2
+	for i in range(sn):
+		var sp := MeshInstance3D.new()
+		sp.mesh = _s_chunk
+		sp.material_override = _s_spark_mat
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ss: float = rng.randf_range(0.06, 0.15)
+		sp.scale = Vector3(ss, ss, ss)
+		sp.position = hp
+		world.add_child(sp)
+		var outv: Vector3 = Vector3(footprint.position.x - hp.x, 0.0, footprint.position.y - hp.z).normalized() * -1.0
+		var dv: Vector3 = Vector3(rng.randf_range(-3.0, 3.0), rng.randf_range(2.0, 6.0), rng.randf_range(-3.0, 3.0)) + outv * rng.randf_range(3.0, 7.0)
+		var st := sp.create_tween()
+		st.tween_property(sp, "position", hp + dv * 0.5, 0.16).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		st.tween_property(sp, "position", hp + Vector3(dv.x, -1.6, dv.z), 0.34).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		st.parallel().tween_property(sp, "transparency", 1.0, 0.34)
+		st.tween_callback(sp.queue_free)
+
+
+# 塌落时的环形冲击波尘环
+func _shockwave() -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	var cx: float = footprint.position.x
+	var cz: float = footprint.position.y
+	var r: float = maxf(footprint.size.x, footprint.size.y)
+	var ring := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 1.0
+	cm.height = 0.5
+	cm.radial_segments = 28
+	ring.mesh = cm
+	ring.material_override = _dust_mat_for(tint, 0.55)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(ring)
+	ring.global_position = Vector3(cx, 0.35, cz)
+	ring.scale = Vector3(1.6, 1.0, 1.6)
+	var tw := ring.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(r * 1.55, 1.0, r * 1.55), 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(ring, "transparency", 1.0, 0.75)
+	tw.chain().tween_callback(ring.queue_free)
+
+
+# 被炸飞的建筑碎块：抛物线抛射、落地翻滚、停留数秒后消失
+func _debris_burst() -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	_ensure_res()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + "b")
+	var cx: float = footprint.position.x
+	var cz: float = footprint.position.y
+	var fw: float = footprint.size.x
+	var fd: float = footprint.size.y
+	var dm := _debris_mat_for(tint)
+	var n: int = clampi(int(fw * fd * 0.022), 12, 30)
+	for i in range(n):
+		var c := MeshInstance3D.new()
+		c.mesh = _s_chunk
+		var sz := Vector3(rng.randf_range(0.5, 1.9), rng.randf_range(0.22, 0.62), rng.randf_range(0.4, 1.5))
+		c.scale = sz
+		c.material_override = dm if i % 3 != 0 else _s_rubble_mat
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if i % 2 == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var px: float = cx + rng.randf_range(-0.5, 0.5) * fw
+		var pz: float = cz + rng.randf_range(-0.5, 0.5) * fd
+		var py: float = rng.randf_range(0.8, maxf(height * 0.8, 2.0))
+		c.position = Vector3(px, py, pz)
+		c.rotation = Vector3(rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU))
+		world.add_child(c)
+		var outd := Vector3(px - cx, 0.0, pz - cz)
+		if outd.length() < 0.1:
+			outd = Vector3(1.0, 0.0, 0.0)
+		outd = outd.normalized().rotated(Vector3.UP, rng.randf_range(-0.7, 0.7))
+		var hs: float = rng.randf_range(5.0, 16.0)
+		var vs: float = rng.randf_range(5.0, 13.0)
+		var g: float = 20.0
+		var t_up: float = vs / g
+		var apex := Vector3(px + outd.x * hs * t_up, py + vs * t_up - 0.5 * g * t_up * t_up, pz + outd.z * hs * t_up)
+		var t_total: float = (vs + sqrt(vs * vs + 2.0 * g * maxf(py - 0.2, 0.1))) / g
+		var endp := Vector3(px + outd.x * hs * t_total * 0.72, sz.y * 0.5, pz + outd.z * hs * t_total * 0.72)
+		var spin := Vector3(rng.randf_range(-6.0, 6.0), rng.randf_range(-5.0, 5.0), rng.randf_range(-6.0, 6.0))
+		var tw := c.create_tween()
+		tw.tween_property(c, "position", apex, t_up).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(c, "position", endp, maxf(t_total - t_up, 0.15)).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		tw.parallel().tween_property(c, "rotation", c.rotation + spin, maxf(t_total, 0.2))
+		tw.tween_interval(rng.randf_range(3.0, 7.0))
+		tw.tween_property(c, "scale", Vector3(sz.x, 0.05, sz.z), 0.5)
+		tw.tween_callback(c.queue_free)
+
+
+# 废墟上的持续火场：闪烁火光、跳动的火团、断续飘起的浓烟柱
+func _ruin_fire() -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	_ensure_res()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + "f")
+	var cx: float = footprint.position.x
+	var cz: float = footprint.position.y
+	var fw: float = footprint.size.x
+	var fd: float = footprint.size.y
+	var fy: float = maxf(height * 0.08, 0.3)
+	var fl := OmniLight3D.new()
+	fl.light_color = Color(1.0, 0.55, 0.25)
+	fl.light_energy = 0.0
+	fl.omni_range = clampf(maxf(fw, fd) * 1.5, 12.0, 32.0)
+	world.add_child(fl)
+	fl.global_position = Vector3(cx, fy + 1.5, cz)
+	var lt := fl.create_tween()
+	lt.set_loops(9)
+	lt.tween_property(fl, "light_energy", 3.6, 0.22).set_ease(Tween.EASE_OUT)
+	lt.tween_property(fl, "light_energy", 1.2, 0.3).set_ease(Tween.EASE_IN_OUT)
+	lt.tween_property(fl, "light_energy", 2.9, 0.26).set_ease(Tween.EASE_IN_OUT)
+	lt.tween_property(fl, "light_energy", 0.9, 0.34).set_ease(Tween.EASE_IN_OUT)
+	lt.finished.connect(fl.queue_free)
+	for i in range(5):
+		var b := MeshInstance3D.new()
+		b.mesh = _s_mesh
+		b.material_override = _s_fire_mat
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(b)
+		b.global_position = Vector3(cx + rng.randf_range(-0.32, 0.32) * fw, fy + 0.5, cz + rng.randf_range(-0.32, 0.32) * fd)
+		var s0: float = rng.randf_range(0.8, 1.5)
+		b.scale = Vector3(s0, s0 * 1.5, s0)
+		var bt := b.create_tween().set_loops(10)
+		bt.tween_property(b, "scale", Vector3(s0 * 0.8, s0 * 2.5, s0 * 0.8), 0.24).set_ease(Tween.EASE_OUT)
+		bt.tween_property(b, "scale", Vector3(s0 * 0.62, s0 * 1.15, s0 * 0.62), 0.26).set_ease(Tween.EASE_IN)
+		bt.finished.connect(b.queue_free)
+	for i in range(7):
+		var d: float = float(i) * 0.5
+		var tw: Tween = world.create_tween()
+		tw.tween_interval(d)
+		tw.tween_callback(func(): _smoke_puff(cx, cz, fy, fw, fd, rng))
+
+
+func _smoke_puff(cx: float, cz: float, fy: float, fw: float, fd: float, rng: RandomNumberGenerator) -> void:
+	if world == null or not is_instance_valid(world) or not world.is_inside_tree():
+		return
+	var p := MeshInstance3D.new()
+	p.mesh = _s_mesh
+	p.material_override = _dust_mat_for(tint.darkened(0.65), 0.5)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var px: float = cx + rng.randf_range(-0.28, 0.28) * fw
+	var pz: float = cz + rng.randf_range(-0.28, 0.28) * fd
+	p.position = Vector3(px, fy + 0.8, pz)
+	p.scale = Vector3.ONE * rng.randf_range(1.6, 2.6)
+	world.add_child(p)
+	var tw := p.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(p, "position", Vector3(px + rng.randf_range(-2.5, 2.5), fy + rng.randf_range(9.0, 15.0), pz + rng.randf_range(-2.5, 2.5)), 3.6).set_ease(Tween.EASE_OUT)
+	tw.tween_property(p, "scale", Vector3.ONE * rng.randf_range(5.0, 7.5), 3.6)
+	tw.tween_property(p, "transparency", 1.0, 3.8)
+	tw.chain().tween_callback(p.queue_free)
 
 
 func _dust_cloud() -> void:
@@ -167,14 +404,15 @@ func _dust_cloud() -> void:
 	rng.seed = hash(str(get_instance_id()) + "d")
 	var cx: float = footprint.position.x
 	var cz: float = footprint.position.y
-	var n: int = clampi(int(footprint.size.x * footprint.size.y * 0.016), 8, 20)
+	var dm := _dust_mat_for(tint, 0.46)
+	var n: int = clampi(int(footprint.size.x * footprint.size.y * 0.016), 8, 22)
 	for i in range(n):
 		var px: float = cx + rng.randf_range(-0.5, 0.5) * footprint.size.x
 		var pz: float = cz + rng.randf_range(-0.5, 0.5) * footprint.size.y
 		var py: float = rng.randf_range(0.5, maxf(height * 0.7, 2.0))
 		var p := MeshInstance3D.new()
 		p.mesh = _s_mesh
-		p.material_override = _s_dust_mat
+		p.material_override = dm
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var base: float = rng.randf_range(2.4, 4.4)
 		p.scale = Vector3.ONE * base
@@ -184,9 +422,31 @@ func _dust_cloud() -> void:
 		tw.set_parallel(true)
 		tw.tween_property(p, "position", Vector3(px + rng.randf_range(-7.0, 7.0), py + rng.randf_range(4.0, 12.0), pz + rng.randf_range(-7.0, 7.0)), 2.6)
 		tw.tween_property(p, "scale", p.scale * 2.4, 2.6)
+		tw.tween_property(p, "transparency", 1.0, 2.8)
 		tw.set_parallel(false)
-		tw.tween_interval(0.3)
+		tw.tween_interval(0.1)
 		tw.tween_callback(p.queue_free)
+	# 贴地向外翻卷的低层尘浪
+	for i in range(8):
+		var a: float = float(i) / 8.0 * TAU + rng.randf_range(-0.25, 0.25)
+		var r0: float = maxf(footprint.size.x, footprint.size.y) * 0.42
+		var sx: float = cx + cos(a) * r0
+		var sz: float = cz + sin(a) * r0
+		var q := MeshInstance3D.new()
+		q.mesh = _s_mesh
+		q.material_override = dm
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var qs: float = rng.randf_range(1.8, 2.8)
+		q.scale = Vector3(qs, qs * 0.55, qs)
+		q.position = Vector3(sx, 0.8, sz)
+		world.add_child(q)
+		var qt := q.create_tween()
+		qt.set_parallel(true)
+		qt.tween_property(q, "position", Vector3(cx + cos(a) * (r0 + rng.randf_range(11.0, 17.0)), rng.randf_range(1.4, 2.6), cz + sin(a) * (r0 + rng.randf_range(11.0, 17.0))), 2.2).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		qt.tween_property(q, "scale", Vector3(qs * 2.8, qs * 1.1, qs * 2.8), 2.2)
+		qt.tween_property(q, "transparency", 1.0, 2.4)
+		qt.set_parallel(false)
+		qt.tween_callback(q.queue_free)
 
 
 func _spawn_ruin() -> void:
@@ -209,21 +469,42 @@ func _spawn_ruin() -> void:
 	scorch.position = Vector3(cx, 0.07, cz)
 	root.add_child(scorch)
 	# 中央废墟堆
+	var rmat := _rubble_mat_for(tint)
 	var m := MeshInstance3D.new()
 	m.mesh = _s_mesh
-	m.material_override = _s_rubble_mat
+	m.material_override = rmat
 	var rr: float = minf(fw, fd) * 0.88
 	m.scale = Vector3(rr, maxf(height * 0.14, 0.8) * 2.0, rr)
 	m.position = Vector3(cx, maxf(height * 0.08, 0.25), cz)
 	root.add_child(m)
-	# 碎块
+	# 残存的断墙：让废墟看得出是塌了的楼而不是土包
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(str(get_instance_id()))
+	var stubs: int = clampi(int((fw + fd) * 0.14), 4, 9)
+	for i in range(stubs):
+		var sw: float = rng.randf_range(1.8, 4.2)
+		var sh: float = rng.randf_range(0.16, 0.42) * height
+		var s := MeshInstance3D.new()
+		s.mesh = _s_chunk
+		var along: bool = rng.randf() < 0.5
+		s.scale = Vector3(sw, sh, rng.randf_range(0.45, 0.9)) if along else Vector3(rng.randf_range(0.45, 0.9), sh, sw)
+		s.material_override = _debris_mat_for(tint)
+		var edge: float = rng.randf_range(0.30, 0.46)
+		var px2: float = cx + rng.randf_range(-edge, edge) * fw
+		var pz2: float = cz + rng.randf_range(-edge, edge) * fd
+		if rng.randf() < 0.5:
+			pz2 = cz + (1.0 if rng.randf() < 0.5 else -1.0) * edge * fd
+		else:
+			px2 = cx + (1.0 if rng.randf() < 0.5 else -1.0) * edge * fw
+		s.position = Vector3(px2 + rng.randf_range(-0.15, 0.15) * fw, sh * 0.42, pz2 + rng.randf_range(-0.15, 0.15) * fd)
+		s.rotation = Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.14, 0.14))
+		root.add_child(s)
+	# 碎块
 	var chunks: int = clampi(int(fw * fd * 0.012), 8, 22)
 	for i in range(chunks):
 		var c := MeshInstance3D.new()
 		c.mesh = _s_chunk
-		c.material_override = _s_rubble_mat
+		c.material_override = rmat if i % 2 == 0 else _s_rubble_mat
 		var sz := Vector3(rng.randf_range(0.9, 2.8), rng.randf_range(0.32, 1.15), rng.randf_range(0.9, 2.4))
 		c.scale = sz
 		var px: float = cx + rng.randf_range(-0.46, 0.46) * fw
