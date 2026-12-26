@@ -1,7 +1,7 @@
 class_name Maps
 
 
-const ORDER := ["harbin", "songnan", "oldtown", "harbor"]
+const ORDER := ["harbin", "songnan_real", "songnan", "oldtown", "harbor"]
 
 
 static func def(id: String) -> Dictionary:
@@ -45,6 +45,45 @@ static func def(id: String) -> Dictionary:
 				"saturation": 1.14,
 				"ground": ["Asphalt021", 0.22, Color(0.55, 0.55, 0.56)],
 				"vehicles": [Vector3(205.0, 1.0, 892.0), Vector3(278.0, 1.0, 892.0)],
+			}
+		"songnan_real":
+			return {
+				"id": "songnan_real",
+				"name": "松南学校·实景",
+				"sub": "实景校园 · 九段推进 · 可炸教学楼 · 傍晚",
+				"size": 1200.0,
+				"bare": true,
+				"gen": "songnan_real",
+				"ally": Vector3(-72.0, 0.2, 168.0),
+				"enemy": Vector3(120.0, 0.05, -242.0),
+				"ally_yaw": 0.0,
+				"enemy_max": 10,
+				"sectors": [
+					[Vector3(-72.0, 0, 148.0), 11.0, "群力第二大道"],
+					[Vector3(-72.0, 0, 104.0), 8.5, "松南学校·校门"],
+					[Vector3(0.0, 0, 20.0), 12.0, "中心广场"],
+					[Vector3(-85.0, 0, 14.0), 9.0, "体育馆"],
+					[Vector3(102.0, 0, 6.0), 13.0, "操场"],
+					[Vector3(-29.0, 0, -62.0), 10.0, "教学楼群"],
+					[Vector3(85.0, 0, -82.0), 10.0, "东延教学楼"],
+					[Vector3(0.0, 0, -122.0), 10.0, "北院墙"],
+					[Vector3(115.0, 0, -230.0), 12.0, "北街住宅区"],
+				],
+				"campus": false,
+				"skyline": false,
+				"ally_air": Vector3(-300.0, 0.0, 190.0),
+				"enemy_air": Vector3(290.0, 0.0, -250.0),
+				"sky": [Color(0.10, 0.16, 0.30), Color(0.74, 0.60, 0.50), Color(0.26, 0.22, 0.19)],
+				"fog": Color(0.52, 0.56, 0.64),
+				"fog_density": 0.0004,
+				"sun_rot": Vector3(-24.0, -40.0, 0.0),
+				"sun_color": Color(1.0, 0.84, 0.66),
+				"sun_energy": 2.5,
+				"ambient": 0.36,
+				"exposure": 1.05,
+				"saturation": 1.14,
+				"ground": ["Asphalt021", 0.22, Color(0.50, 0.50, 0.51)],
+				"vehicles": [Vector3(-136.0, 1.0, 111.0), Vector3(-8.0, 1.0, 111.0)],
 			}
 		"oldtown":
 			return {

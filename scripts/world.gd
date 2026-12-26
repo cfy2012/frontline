@@ -235,6 +235,8 @@ func _ready() -> void:
 		_build_harbin_campus_ctx()
 		_build_campus()
 		_build_harbin_city()
+	elif map_def.get("gen", "") == "songnan_real":
+		_build_songnan_real()
 	elif map_def.get("campus", false):
 		_build_dressing()
 		_build_campus()
@@ -4220,3 +4222,105 @@ func go_hub() -> void:
 	get_tree().paused = false
 	GS.edit_mode = false
 	get_tree().change_scene_to_file("res://scenes/hub.tscn")
+
+
+# ---------------- 松南学校实景（Blender 导出 GLB） ----------------
+# GLB 坐标已为 Godot 坐标（x 东、y 上、z 南），原点即 Blender 原点。
+# 分组：BLD_* 为可摧毁建筑，GATE_校门 / ZF_* 为静态外观（围栏、操场、绿化、周边住宅）。
+const SONGNAN_REAL_BUILDINGS := {
+	"BLD_北主楼": [-29.0, -81.0, 142.4, 18.2, 20.6, "松南教学楼", 4200.0, Color(0.60, 0.23, 0.15)],
+	"BLD_塔楼": [14.0, -79.0, 20.2, 22.2, 32.5, "松南塔楼", 3000.0, Color(0.60, 0.23, 0.15)],
+	"BLD_西翼楼": [-91.0, -46.0, 18.4, 52.4, 18.8, "西翼教学楼", 2600.0, Color(0.60, 0.23, 0.15)],
+	"BLD_东翼楼": [33.0, -57.0, 18.4, 30.4, 22.7, "东翼教学楼", 2400.0, Color(0.60, 0.23, 0.15)],
+	"BLD_东延楼": [85.0, -100.0, 86.4, 16.4, 18.8, "东延教学楼", 2600.0, Color(0.60, 0.23, 0.15)],
+	"BLD_东北附楼": [143.0, -100.0, 18.4, 16.4, 9.6, "东北附楼", 1400.0, Color(0.60, 0.23, 0.15)],
+	"BLD_体育馆": [-85.0, -16.0, 66.0, 44.0, 13.6, "体育馆", 3000.0, Color(0.38, 0.40, 0.42)],
+	"BLD_食堂": [-90.0, 36.0, 28.4, 16.4, 8.8, "食堂", 1600.0, Color(0.64, 0.58, 0.48)],
+}
+
+# 周边高层住宅（Blender 坐标 y=北 → Godot z=-y），只做静态碰撞与寻路障碍
+const SONGNAN_REAL_TOWERS := [
+	[-140.0, -150.0, 28.0, 18.0], [-104.0, -150.0, 28.0, 18.0], [-64.0, -150.0, 28.0, 18.0],
+	[-22.0, -150.0, 28.0, 18.0], [26.0, -150.0, 28.0, 18.0], [74.0, -150.0, 28.0, 18.0],
+	[122.0, -150.0, 28.0, 18.0], [162.0, -150.0, 28.0, 18.0],
+	[-118.0, -196.0, 26.0, 18.0], [-70.0, -196.0, 26.0, 18.0], [-18.0, -196.0, 26.0, 18.0],
+	[36.0, -196.0, 26.0, 18.0], [90.0, -196.0, 26.0, 18.0],
+	[222.0, 70.0, 22.0, 28.0], [222.0, 18.0, 22.0, 28.0], [222.0, -34.0, 22.0, 28.0],
+	[222.0, -88.0, 22.0, 28.0], [222.0, -140.0, 22.0, 28.0],
+	[-250.0, 40.0, 24.0, 22.0], [-250.0, -30.0, 24.0, 22.0],
+]
+
+
+func _glb_static_box(cx: float, cz: float, w: float, d: float, h: float) -> void:
+	var body := StaticBody3D.new()
+	body.add_child(_block_collision(w, h, d))
+	body.position = Vector3(cx, h * 0.5, cz)
+	add_child(body)
+	obstacles.append(Rect2(Vector2(cx, cz), Vector2(w, d)))
+
+
+func _build_songnan_real() -> void:
+	var ps: PackedScene = load("res://assets/models/songnan_campus.glb")
+	if ps == null:
+		push_warning("songnan_campus.glb 缺失")
+		return
+	var root_node: Node3D = ps.instantiate()
+	root_node.name = "SongnanReal"
+	add_child(root_node)
+	root_node.position = Vector3(0.0, 0.06, 0.0)
+	# Blender 里这三种砖墙用的是程序砖纹节点，glTF 只带出了白色基础色，这里补回砖红
+	var brick_fix := {
+		"砖红墙": [Color(0.40, 0.105, 0.068), 0.88],
+		"深红砖·校门影壁": [Color(0.31, 0.11, 0.075), 0.88],
+		"浅砖红·门柱": [Color(0.48, 0.12, 0.076), 0.88],
+	}
+	for m in find_children("*", "MeshInstance3D", true, false):
+		var mm: MeshInstance3D = m
+		if mm.mesh == null:
+			continue
+		for si in range(mm.mesh.get_surface_count()):
+			var mat = mm.mesh.surface_get_material(si)
+			if mat is StandardMaterial3D and brick_fix.has(mat.resource_name):
+				var fx: Array = brick_fix[mat.resource_name]
+				mat.albedo_color = fx[0]
+				mat.roughness = float(fx[1])
+				mat.metallic = 0.0
+	var groups := {}
+	for c in root_node.get_children():
+		if c is MeshInstance3D:
+			groups[String(c.name)] = c
+	for gname in groups.keys():
+		var mi: MeshInstance3D = groups[gname]
+		if gname == "ZF_地面道路" or gname == "ZF_操场":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif gname == "ZF_周边" or gname == "ZF_绿化":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if SONGNAN_REAL_BUILDINGS.has(gname):
+			var bd_cfg: Array = SONGNAN_REAL_BUILDINGS[gname]
+			var cx: float = bd_cfg[0]
+			var cz: float = bd_cfg[1]
+			var w: float = bd_cfg[2]
+			var d: float = bd_cfg[3]
+			var h: float = bd_cfg[4]
+			var bd = BuildingScript.new()
+			bd.world = self
+			bd.kind = "block"
+			bd.max_hp = float(bd_cfg[6])
+			bd.hp = bd.max_hp
+			bd.score_award = 300
+			bd.feed_name = String(bd_cfg[5])
+			bd.footprint = Rect2(Vector2(cx, cz), Vector2(w, d))
+			bd.height = h
+			bd.tint = bd_cfg[7]
+			bd.hollow = false
+			bd.visuals.append(mi)
+			bd.add_child(_block_collision(w, h, d))
+			bd.position = Vector3(cx, h * 0.5, cz)
+			add_child(bd)
+			buildings.append(bd)
+			obstacles.append(Rect2(Vector2(cx, cz), Vector2(w, d)))
+	# 校门内影壁与看台、周边住宅的碰撞和寻路障碍
+	_glb_static_box(-72.0, 82.5, 18.6, 1.6, 3.8)
+	_glb_static_box(51.0, 0.0, 6.0, 46.0, 4.5)
+	for tw in SONGNAN_REAL_TOWERS:
+		_glb_static_box(float(tw[0]), float(tw[1]), float(tw[2]), float(tw[3]), 60.0)
