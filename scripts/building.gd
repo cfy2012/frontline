@@ -31,11 +31,34 @@ var hollow := false
 var dead := false
 var last_hit_by = null
 var _smoke_t := 0.0
+# ---- 结构毁伤模型（局部节点失效 → 渐进倒塌）----
+# 抗爆等级：brick 砖混 / rc 钢筋混凝土剪力墙
+var mat_class := "brick"
+const STRUCT_COLS := 4
+const STRUCT_ROWS := 3
+var _cell_dmg := PackedFloat32Array()
+var _cell_breach := PackedByteArray()
+var _cell_fail := PackedByteArray()
+var _base_fail := 0
+var _total_fail := 0
+var _breach_root: Node3D = null
+var _grade := 0
+var _hole_mat: StandardMaterial3D = null
+var _rebar_mat: StandardMaterial3D = null
+
+
+func _ensure_struct() -> void:
+	if _cell_dmg.size() > 0:
+		return
+	_cell_dmg.resize(4 * STRUCT_COLS * STRUCT_ROWS)
+	_cell_breach.resize(4 * STRUCT_COLS * STRUCT_ROWS)
+	_cell_fail.resize(4 * STRUCT_COLS * STRUCT_ROWS)
 
 
 func _ready() -> void:
 	add_to_group("buildings")
 	set_physics_process(false)
+	mat_class = "rc" if (kind == "tower" or height >= 22.0) else "brick"
 
 
 static func _ensure_res() -> void:
@@ -110,19 +133,352 @@ func _rubble_mat_for(col: Color) -> StandardMaterial3D:
 	return m
 
 
-func take_damage(dmg: float, from = null, _dir := Vector3.ZERO) -> void:
+# ======================= 爆炸威力场结算 =======================
+# 由 world.damage_buildings_at 调用：按 比例距离→峰值超压→分级→朝向/遮挡折减 计算这栋楼吃到的伤害
+func apply_blast(bpos: Vector3, w_kg: float, nominal_dmg: float, from = null) -> void:
+	if dead:
+		return
+	var hx: float = footprint.size.x * 0.5
+	var hz: float = footprint.size.y * 0.5
+	var x0: float = footprint.position.x - hx
+	var z0: float = footprint.position.y - hz
+	var x1: float = footprint.position.x + hx
+	var z1: float = footprint.position.y + hz
+	var q := Vector3(clampf(bpos.x, x0, x1), clampf(bpos.y, 0.0, height), clampf(bpos.z, z0, z1))
+	var outside_x: bool = bpos.x < x0 or bpos.x > x1
+	var outside_z: bool = bpos.z < z0 or bpos.z > z1
+	var inside_xz: bool = not outside_x and not outside_z
+	# 爆心在建筑正上方/内部：按屋面或最近墙面处理
+	if inside_xz and bpos.y > height:
+		q = Vector3(bpos.x, height, bpos.z)
+	elif inside_xz:
+		q = Vector3(bpos.x, clampf(bpos.y, 0.0, height), bpos.z)
+	var to_b: Vector3 = bpos - q
+	var r: float = maxf(to_b.length(), 0.7)
+	# 墙面 / 屋面法线（朝向爆心一侧）
+	var nrm := Vector3.ZERO
+	if inside_xz:
+		nrm = Vector3.UP if bpos.y > height else Vector3(to_b.x, 0.0, to_b.z).normalized() if Vector2(to_b.x, to_b.z).length() > 0.05 else Vector3.UP
+	elif outside_x and (not outside_z or absf(bpos.x - clampf(bpos.x, x0, x1)) >= absf(bpos.z - clampf(bpos.z, z0, z1))):
+		nrm = Vector3(1.0 if bpos.x > x1 else -1.0, 0.0, 0.0)
+	elif outside_z:
+		nrm = Vector3(0.0, 0.0, 1.0 if bpos.z > z1 else -1.0)
+	if nrm == Vector3.ZERO:
+		nrm = Vector3(to_b.x, 0.0, to_b.z).normalized()
+	var dirb: Vector3 = (to_b / r) if to_b.length() > 0.001 else nrm
+	var z: float = r / pow(maxf(w_kg, 0.02), 1.0 / 3.0)
+	var dp: float = Blast.overpressure_mpa(z)
+	var tp: float = Blast.duration_s(z, w_kg)
+	var imp: float = Blast.impulse_mpa_s(dp, tp)
+	var g: int = Blast.grade(dp, imp, mat_class)
+	if g <= 0:
+		return
+	# 朝向系数：正对爆心的墙面 1.0，侧墙/背墙冲击波绕射后明显衰减
+	var facing: float = clampf(nrm.dot(dirb), 0.0, 1.0)
+	var exposure: float = lerpf(0.16, 1.0, facing)
+	# 遮挡视线判定：爆心到墙面的直线上有别的建筑/掩体 → 冲击波被挡住大半
+	if world != null and is_instance_valid(world) and world.is_inside_tree():
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var from_p: Vector3 = bpos + Vector3(0.0, 0.35, 0.0)
+			var to_p: Vector3 = q + nrm * 0.4 + Vector3(0.0, 0.25, 0.0)
+			if from_p.distance_to(to_p) > 1.0:
+				var rq := PhysicsRayQueryParameters3D.create(from_p, to_p)
+				rq.collision_mask = 1
+				rq.exclude = [get_rid()]
+				var hh: Dictionary = space.intersect_ray(rq)
+				if not hh.is_empty():
+					var col = hh.get("collider")
+					if col != self:
+						var hd: float = from_p.distance_to(hh.get("position", from_p))
+						if hd < from_p.distance_to(to_p) - 0.8:
+							exposure *= 0.12
+	# 超压越大伤害越高：以 0.18MPa×材料系数 为基准归一，上限 2.4 倍
+	var mfac: float = 1.0 if mat_class == "brick" else 2.0
+	var f: float = clampf(dp / (0.18 * mfac), 0.0, 2.4)
+	# 冲量修正：长脉冲（大当量）累积损伤更重
+	f *= clampf(1.0 + (imp - 0.006) * 18.0, 0.75, 1.25)
+	var dmg: float = nominal_dmg * f * exposure / mfac
+	if dmg < 4.0:
+		return
+	# 结构易损性：底部承重构件（柱/墙）更重要，高层局部破坏对整体稳定影响小
+	var vuln: float = lerpf(1.25, 0.72, clampf(q.y / maxf(height, 1.0), 0.0, 1.0))
+	take_damage(dmg * vuln, from, -dirb, q)
+
+
+func _update_grade(from = null) -> void:
+	var ratio: float = hp / maxf(max_hp, 1.0)
+	var g: int = 1
+	if ratio > 0.82:
+		g = 1
+	elif ratio > 0.60:
+		g = 2
+	elif ratio > 0.32:
+		g = 3
+	else:
+		g = 4
+	if g <= _grade:
+		return
+	_grade = g
+	# 只有重度以上且是玩家一方造成的才播报，避免刷屏
+	if g >= 3 and world != null and is_instance_valid(world) and world.has_method("feed_msg"):
+		var ps: bool = false
+		if from != null and is_instance_valid(from):
+			if from == world.player:
+				ps = true
+			else:
+				var dv = from.get("driver")
+				if dv != null and dv == world.player:
+					ps = true
+			var ft = from.get("team")
+			if ft != null and int(ft) == 0:
+				ps = true
+		if ps:
+			world.feed_msg("%s %s" % [feed_name, Blast.grade_name(g)])
+
+
+# ======================= 局部侵爆 / 节点失效 =======================
+# 把每面墙按 4 跨 × 3 层分成结构节点；同一节点累计伤害到阈值先破洞、再局部垮塌，
+# 底层承重节点失效足够多时触发整栋连续倒塌（连续倒塌机理）。
+func _face_of(p: Vector3) -> Dictionary:
+	var hx: float = footprint.size.x * 0.5
+	var hz: float = footprint.size.y * 0.5
+	var x0: float = footprint.position.x - hx
+	var z0: float = footprint.position.y - hz
+	var x1: float = footprint.position.x + hx
+	var z1: float = footprint.position.y + hz
+	var dl: float = absf(p.x - x0)
+	var dr: float = absf(p.x - x1)
+	var dn: float = absf(p.z - z0)
+	var df: float = absf(p.z - z1)
+	var best: float = dl
+	var face: int = 0
+	if dr < best:
+		best = dr
+		face = 1
+	if dn < best:
+		best = dn
+		face = 2
+	if df < best:
+		best = df
+		face = 3
+	var nrm := Vector3.ZERO
+	var along: float = 0.0
+	var base: float = 0.0
+	if face == 0:
+		nrm = Vector3(-1, 0, 0)
+		along = p.z - z0
+		base = z0
+	elif face == 1:
+		nrm = Vector3(1, 0, 0)
+		along = p.z - z0
+		base = z0
+	elif face == 2:
+		nrm = Vector3(0, 0, -1)
+		along = p.x - x0
+		base = x0
+	else:
+		nrm = Vector3(0, 0, 1)
+		along = p.x - x0
+		base = x0
+	var wlen: float = footprint.size.y if face < 2 else footprint.size.x
+	return {"face": face, "nrm": nrm, "along": along, "wlen": wlen, "base": base}
+
+
+func _register_hit(hit: Vector3, actual: float, from = null) -> void:
+	_ensure_struct()
+	var p: Vector3 = hit
+	if p.y > height:
+		p.y = height - 0.4
+	if p.y < 0.0:
+		p.y = 0.2
+	var fi: Dictionary = _face_of(p)
+	var face: int = int(fi.face)
+	var wlen: float = float(fi.wlen)
+	var col: int = clampi(int(clampf(float(fi.along) / maxf(wlen, 0.1), 0.0, 0.999) * float(STRUCT_COLS)), 0, STRUCT_COLS - 1)
+	var row: int = clampi(int(clampf(p.y / maxf(height, 1.0), 0.0, 0.999) * float(STRUCT_ROWS)), 0, STRUCT_ROWS - 1)
+	var idx: int = (face * STRUCT_COLS + col) * STRUCT_ROWS + row
+	_cell_dmg[idx] += actual
+	var breach_th: float = maxf(max_hp, 1.0) * 0.05
+	var fail_th: float = maxf(max_hp, 1.0) * 0.2
+	if _cell_fail[idx] == 0 and _cell_dmg[idx] >= fail_th:
+		_cell_fail[idx] = 1
+		_total_fail += 1
+		if row == 0:
+			_base_fail += 1
+		_local_collapse(fi, col, row, from)
+		# 底层承重节点在同面失效 ≥2 跨 或 全楼失效节点 ≥4 → 连续倒塌
+		if (row == 0 and _base_fail >= 3) or _total_fail >= 5:
+			_collapse(from)
+		return
+	if _cell_breach[idx] == 0 and _cell_dmg[idx] >= breach_th:
+		_cell_breach[idx] = 1
+		_local_collapse(fi, col, row, from, true)
+	else:
+		_impact_fx(actual)
+
+
+func _ensure_breach_mats() -> void:
+	if _hole_mat != null:
+		return
+	_hole_mat = StandardMaterial3D.new()
+	_hole_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hole_mat.albedo_color = Color(0.035, 0.033, 0.03, 0.94)
+	_hole_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_rebar_mat = StandardMaterial3D.new()
+	_rebar_mat.albedo_color = Color(0.26, 0.15, 0.09)
+	_rebar_mat.roughness = 0.8
+
+
+# small_only=true 只破洞（侵彻局部毁伤），false 为整格局部垮塌（大洞 + 残板 + 瓦砾 + 扬尘）
+func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only := false) -> void:
+	if world == null or not is_instance_valid(world) or not world.is_inside_tree():
+		return
+	_ensure_res()
+	_ensure_breach_mats()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + "_b" + str(col) + "_" + str(row))
+	var nrm: Vector3 = fi.nrm
+	var face: int = int(fi.face)
+	var wlen: float = float(fi.wlen)
+	var cell_w: float = wlen / float(STRUCT_COLS)
+	var cell_h: float = height / float(STRUCT_ROWS)
+	var sw: float = cell_w * (rng.randf_range(0.45, 0.68) if small_only else rng.randf_range(0.82, 0.96))
+	var sh: float = cell_h * (rng.randf_range(0.32, 0.52) if small_only else rng.randf_range(0.78, 0.94))
+	var along_c: float = float(fi.base) + (float(col) + 0.5) * cell_w
+	var yc: float = (float(row) + 0.5) * cell_h
+	var wp := Vector3.ZERO
+	var hx: float = footprint.size.x * 0.5
+	var hz: float = footprint.size.y * 0.5
+	if face == 0:
+		wp = Vector3(footprint.position.x - hx, yc, along_c)
+	elif face == 1:
+		wp = Vector3(footprint.position.x + hx, yc, along_c)
+	elif face == 2:
+		wp = Vector3(along_c, yc, footprint.position.y - hz)
+	else:
+		wp = Vector3(along_c, yc, footprint.position.y + hz)
+	if _breach_root == null or not is_instance_valid(_breach_root):
+		_breach_root = Node3D.new()
+		_breach_root.name = "Breach_" + str(get_instance_id())
+		world.add_child(_breach_root)
+	var h := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(sw, sh)
+	h.mesh = qm
+	h.material_override = _hole_mat
+	h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	h.position = wp + nrm * 0.09
+	match face:
+		0: h.rotation.y = -PI * 0.5
+		1: h.rotation.y = PI * 0.5
+		2: h.rotation.y = PI
+		_: h.rotation.y = 0.0
+	_breach_root.add_child(h)
+	# 洞口四周崩裂的砖块/混凝土碎块
+	var along_dir := Vector3(1, 0, 0) if face < 2 else Vector3(0, 0, 1)
+	var dm := _debris_mat_for(tint)
+	var n_edge: int = 8 if small_only else 14
+	for i in range(n_edge):
+		var c := MeshInstance3D.new()
+		c.mesh = _s_chunk
+		c.material_override = dm if i % 3 != 0 else _s_rubble_mat
+		var t: float = rng.randf_range(-0.5, 0.5)
+		var on_v: bool = i % 2 == 0
+		var ex: float = (sw * 0.5 + rng.randf_range(0.05, 0.5)) if on_v else t * sw
+		var ey: float = t * sh if on_v else (sh * 0.5 + rng.randf_range(0.05, 0.45))
+		if rng.randf() < 0.5:
+			ey = -ey
+		c.scale = Vector3(rng.randf_range(0.28, 0.85), rng.randf_range(0.18, 0.5), rng.randf_range(0.25, 0.7))
+		c.position = wp + along_dir * ex + Vector3(0, ey, 0) + nrm * rng.randf_range(0.08, 0.3)
+		c.rotation = Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.6, 0.6), rng.randf_range(-0.5, 0.5))
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_breach_root.add_child(c)
+	# 外露钢筋（侵爆后典型破坏形貌）
+	for i in range(3 if small_only else 6):
+		var rb := MeshInstance3D.new()
+		rb.mesh = _s_chunk
+		rb.material_override = _rebar_mat
+		rb.scale = Vector3(0.035, 0.035, rng.randf_range(0.5, 1.3))
+		rb.position = wp + along_dir * rng.randf_range(-0.42, 0.42) * sw + Vector3(0, rng.randf_range(-0.4, 0.4) * sh, 0) + nrm * 0.35
+		rb.rotation = Vector3(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.9, 0.9), rng.randf_range(-0.4, 0.4))
+		rb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_breach_root.add_child(rb)
+	if not small_only:
+		# 残留的楼板 / 梁（压在洞口下沿）
+		for i in range(2):
+			var sl := MeshInstance3D.new()
+			sl.mesh = _s_chunk
+			sl.material_override = dm
+			sl.scale = Vector3(sw * rng.randf_range(0.7, 1.0), 0.22, rng.randf_range(0.7, 1.3))
+			sl.position = wp + Vector3(0, -sh * 0.5 + 0.12 + float(i) * 0.3, 0) - nrm * rng.randf_range(0.1, 0.5)
+			sl.rotation = Vector3(rng.randf_range(-0.15, 0.15), 0.0, rng.randf_range(-0.2, 0.2))
+			sl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_breach_root.add_child(sl)
+		# 墙脚瓦砾堆（沿墙根散开的碎块）
+		for i in range(7):
+			var rb2 := MeshInstance3D.new()
+			rb2.mesh = _s_chunk
+			rb2.material_override = _rubble_mat_for(tint) if i % 2 == 0 else dm
+			rb2.scale = Vector3(rng.randf_range(0.6, 1.8), rng.randf_range(0.3, 0.8), rng.randf_range(0.5, 1.5))
+			var off: float = rng.randf_range(-0.6, 0.6) * cell_w
+			rb2.position = Vector3(wp.x, rb2.scale.y * 0.42, wp.z) + along_dir * off + nrm * rng.randf_range(0.4, 1.6)
+			rb2.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(0, TAU), rng.randf_range(-0.3, 0.3))
+			_breach_root.add_child(rb2)
+	# 局部塌落碎块抛射 + 尘团
+	var cnt: int = 4 if small_only else 12
+	for i in range(cnt):
+		var c2 := MeshInstance3D.new()
+		c2.mesh = _s_chunk
+		c2.material_override = dm
+		c2.scale = Vector3(rng.randf_range(0.25, 0.7), rng.randf_range(0.15, 0.4), rng.randf_range(0.25, 0.6))
+		var p0: Vector3 = wp + along_dir * rng.randf_range(-0.4, 0.4) * sw + Vector3(0, rng.randf_range(-0.4, 0.4) * sh, 0) + nrm * 0.25
+		c2.position = p0
+		world.add_child(c2)
+		var outv: Vector3 = nrm * rng.randf_range(1.5, 4.5) + Vector3(0, rng.randf_range(0.5, 2.5), 0)
+		var ground_y: float = 0.18
+		var tw := c2.create_tween()
+		tw.tween_property(c2, "position", p0 + outv, 0.25).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(c2, "position", Vector3(p0.x + outv.x * 1.4, ground_y, p0.z + outv.z * 1.4), 0.35).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		tw.tween_interval(4.0)
+		tw.tween_callback(c2.queue_free)
+	for i in range(2 if small_only else 4):
+		var p := MeshInstance3D.new()
+		p.mesh = _s_mesh
+		p.material_override = _dust_mat_for(tint, 0.5)
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pp: Vector3 = wp + nrm * 0.5 + along_dir * rng.randf_range(-0.3, 0.3) * sw
+		p.position = pp
+		p.scale = Vector3.ONE * rng.randf_range(1.0, 1.8)
+		world.add_child(p)
+		var tw2 := p.create_tween()
+		tw2.set_parallel(true)
+		tw2.tween_property(p, "position", pp + nrm * rng.randf_range(1.0, 2.5) + Vector3(0, rng.randf_range(1.0, 2.5), 0), 1.1)
+		tw2.tween_property(p, "scale", Vector3.ONE * rng.randf_range(3.0, 4.4), 1.1)
+		tw2.tween_property(p, "transparency", 1.0, 1.2)
+		tw2.set_parallel(false)
+		tw2.tween_callback(p.queue_free)
+
+
+func take_damage(dmg: float, from = null, _dir := Vector3.ZERO, hit: Variant = null) -> void:
 	if dead:
 		return
 	# 小口径子弹对混凝土衰减很大，炮弹 / 航弹 / 手雷接近全额
 	var k: float = 0.3 if dmg < 60.0 else 0.85
-	hp -= dmg * k
+	var actual: float = dmg * k
+	hp -= actual
 	last_hit_by = from
 	_smoke_t = minf(_smoke_t, 0.04)
 	set_physics_process(true)
 	if dmg >= 40.0 and hp > 0.0 and world != null and is_instance_valid(world) and world.is_inside_tree():
-		_impact_fx(dmg)
+		if hit is Vector3:
+			_register_hit(hit, actual, from)
+		else:
+			_impact_fx(dmg)
 	if hp <= 0.0:
 		_collapse(from)
+	else:
+		_update_grade(from)
 
 
 func _physics_process(delta: float) -> void:
@@ -173,6 +529,11 @@ func _collapse(from = null) -> void:
 		return
 	dead = true
 	set_physics_process(false)
+	_grade = 4
+	# 整栋塌了：之前炸出的局部破洞由整体废墟接管
+	if _breach_root != null and is_instance_valid(_breach_root):
+		_breach_root.queue_free()
+		_breach_root = null
 	collision_layer = 0
 	collision_mask = 0
 	for c in get_children():

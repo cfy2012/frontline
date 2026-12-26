@@ -536,7 +536,7 @@ func try_fire(origin: Vector3, dir: Vector3, exclude_rid: RID, world_ref) -> voi
 	# 机炮弹片溅射
 	var hp: Vector3 = hit.get("position")
 	if world_ref != null and world_ref.has_method("damage_buildings_at"):
-		world_ref.damage_buildings_at(hp, 1.5, 70.0, self)
+		world_ref.damage_buildings_at(hp, 1.5, 70.0, self, 0.4)
 	for node in get_tree().get_nodes_in_group("soldiers"):
 		var s = node
 		if is_instance_valid(s) and not s.dead and s != col:

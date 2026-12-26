@@ -309,7 +309,7 @@ func _crash(pos: Vector3) -> void:
 				if is_instance_valid(v) and not v.dead and v.global_position.distance_to(pos) < 14.0:
 					v.take_damage(260.0, self)
 		if world.has_method("damage_buildings_at"):
-			world.damage_buildings_at(pos, 16.0, 900.0, self)
+			world.damage_buildings_at(pos, 16.0, 900.0, self, 160.0)
 		world.feed_msg("我方战机坠毁" if team == 0 else "敌方战机坠毁")
 	var tw := create_tween()
 	tw.tween_interval(0.15)
@@ -390,7 +390,7 @@ func _strike_at(tp: Vector3) -> void:
 		if dp < ATTACK_R:
 			p.take_damage(42.0 * (1.0 - dp / ATTACK_R * 0.5), self, Vector3.DOWN)
 	if world != null and world.has_method("damage_buildings_at"):
-		world.damage_buildings_at(tp, ATTACK_R + 4.5, 480.0, self)
+		world.damage_buildings_at(tp, ATTACK_R + 4.5, 480.0, self, 35.0)
 
 
 # ---------------- AI ----------------

@@ -2509,22 +2509,23 @@ func add_score(v: int) -> void:
 
 
 # 爆炸范围伤害：命中范围内的可摧毁建筑（炮弹 / 航弹 / 手雷 / 车栽武器共用）
-func damage_buildings_at(pos: Vector3, radius: float, dmg: float, from = null) -> void:
+# w_kg = 装药 TNT 当量（kg）。缺省时按标称伤害折算，兼容旧调用。
+# 每栋楼按 比例距离 Z=R/W^(1/3) → Henrych/Sadovsky 峰值超压 → 超压+冲量分级判据 → 朝向/遮挡折减 结算。
+func damage_buildings_at(pos: Vector3, radius: float, dmg: float, from = null, w_kg: float = -1.0) -> void:
 	_damage_bridge(pos, radius, dmg, from)
 	if buildings.is_empty():
 		return
-	var p2 := Vector2(pos.x, pos.z)
-	var any: bool = false
+	if w_kg <= 0.0:
+		w_kg = clampf(dmg / 45.0, 0.25, 450.0)
 	for node in buildings:
 		var b = node
 		if not is_instance_valid(b) or b.dead:
 			continue
-		if not b.footprint.grow(radius).has_point(p2):
-			continue
-		b.take_damage(dmg, from)
-		any = true
-	if any:
-		buildings = buildings.filter(func(x): return is_instance_valid(x) and not x.dead)
+		if b.has_method("apply_blast"):
+			b.apply_blast(pos, w_kg, dmg, from)
+		elif b.footprint.grow(radius).has_point(Vector2(pos.x, pos.z)):
+			b.take_damage(dmg, from)
+	buildings = buildings.filter(func(x): return is_instance_valid(x) and not x.dead)
 
 
 func _spawn_pickup(kind: String, pos: Vector3, drop_from := 0.0) -> void:

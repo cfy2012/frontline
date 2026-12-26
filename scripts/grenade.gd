@@ -73,4 +73,4 @@ func _explode() -> void:
 	# 手雷对建筑：只有贴墙才炸得动
 	var wref = root if root != null else get_parent()
 	if wref != null and wref.has_method("damage_buildings_at"):
-		wref.damage_buildings_at(pos, 2.5, 170.0, owner_node)
+		wref.damage_buildings_at(pos, 2.5, 170.0, owner_node, 0.25)

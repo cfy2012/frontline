@@ -564,7 +564,7 @@ func _splash(tp: Vector3, dir: Vector3, killer) -> void:
 		if dp < SHELL_R:
 			p.take_damage(55.0 * (1.0 - dp / SHELL_R * 0.5), killer, dir)
 	if world != null and world.has_method("damage_buildings_at"):
-		world.damage_buildings_at(tp, SHELL_R + 1.2, 180.0, killer)
+		world.damage_buildings_at(tp, SHELL_R + 1.2, 180.0, killer, 4.0)
 
 
 func _blast(pos: Vector3) -> void:
