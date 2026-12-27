@@ -3170,6 +3170,19 @@ func _hb_glb_building(model: String, x: float, z: float, yaw := 0.0, sc := 1.0, 
 	return node
 
 
+# 地标建筑：按包围盒中心对齐到给定占地中心（抵消模型自定义原点的 z 偏移），再交给 _hb_glb_building 走可摧毁流程
+func _hb_glb_landmark(model: String, x: float, z: float, yaw: float, feed: String) -> Node3D:
+	var box: AABB = _hb_glb_info(model)
+	var n: Node3D = _hb_glb_building(model, x, z, yaw, 1.0, feed)
+	if n == null:
+		return null
+	var zc: float = box.position.z + box.size.z * 0.5
+	var a: float = deg_to_rad(yaw)
+	n.position.x -= zc * sin(a)
+	n.position.z -= zc * cos(a)
+	return n
+
+
 # 机库：空心碰撞（两侧墙 + 后墙 + 屋顶），正面门洞敞开，飞机可开进去
 func _hb_hangar(x: float, z: float, yaw := 0.0, sc := 1.0) -> void:
 	_hb_glb_prop("BLD_hangar", x, 0.0, z, yaw, sc)
@@ -3396,6 +3409,7 @@ func _build_harbin_city() -> void:
 	_hb_roundabout()
 	_hb_xingguangyao()
 	_hb_central_street()
+	_hb_riverside()
 	_hb_monument()
 	_hb_airfields()
 	_hb_cover()
@@ -3622,6 +3636,32 @@ func _hb_bridge() -> void:
 	var truss_z0: float = azc - float(truss_n) * truss_len * 0.5
 	for ti in range(truss_n):
 		_hb_glb_prop("LM_railway_truss", alt_x, 0.02, truss_z0 + (float(ti) + 0.5) * truss_len)
+	# 滨洲铁路桥南桥头堡：Blender 模型（13.44×11.82×11.35m 绿顶黄墙），守在桥东侧引桥旁、正门朝南
+	_hb_glb_landmark("LM_railway_bridge_house", alt_x + alt_w * 0.5 + 8.4, az1 + 6.4, 180.0, "铁路桥桥头堡")
+
+
+# 斯大林公园临江长廊 + 江堤台阶（Blender 模型）：沿南北驳岸铺开，给两座桥与主桥车道留口
+func _hb_riverside() -> void:
+	if river_cfg.is_empty():
+		return
+	var z0: float = float(river_cfg.get("z0", 250.0))
+	var z1: float = float(river_cfg.get("z1", 570.0))
+	var m_x: float = float(river_cfg.get("main_x", 241.6))
+	var m_w: float = float(river_cfg.get("main_w", 26.0))
+	var a_x: float = float(river_cfg.get("alt_x", 430.0))
+	var a_w: float = float(river_cfg.get("alt_w", 12.0))
+	# 长廊 20.6×4.3×4.5m，长边沿 X；北岸贴坝顶路南摆（z=244），南岸摆 z=576
+	for cz in [z0 - 6.0, z1 + 6.0]:
+		var cx: float = 84.0
+		while cx <= 412.0:
+			if absf(cx - m_x) > m_w * 0.5 + 11.6 and absf(cx - a_x) > a_w * 0.5 + 11.0:
+				_hb_glb_prop("LM_stalin_park_corridor", cx, 0.0, cz, 0.0, 1.0)
+			cx += 20.8
+	# 江堤台阶 12.1×5.1×2.36m：主桥两侧各一对，台阶朝模型正面（-Z）下行——北岸转 180° 朝 +Z 入水，南岸不转朝 -Z 入水；台顶与岸面齐平
+	for sx in [-1.0, 1.0]:
+		var stx: float = m_x + sx * (m_w * 0.5 + 6.7)
+		_hb_glb_prop("LM_river_steps", stx, -2.3, z0 + 0.55, 180.0, 1.0, false)
+		_hb_glb_prop("LM_river_steps", stx, -2.3, z1 - 0.55, 0.0, 1.0, false)
 
 
 func _toBeamV(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
@@ -3883,14 +3923,30 @@ func _hb_central_street() -> void:
 		Color(0.64, 0.40, 0.34),
 	]
 	var heights := [12.0, 16.0, 14.0, 18.0, 13.0, 15.0, 17.0]
-	# 两侧欧式骑楼立面
+	# 两侧欧式骑楼立面（临街线：西侧 x=225.0 朝 +X，东侧 x=258.0 朝 -X）
 	for k in range(7):
 		var zc: float = -532.0 - float(k) * 25.4
-		_hb_cs_building(-1.0, zc, float(heights[k]), colors[k])
-		_hb_cs_building(1.0, zc, float(heights[(k + 3) % 7]), colors[(k + 2) % 7])
-		# 一层遮阳篷
-		_flat_strip(Vector3(225.4, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.62, 0.16, 0.14) if k % 2 == 0 else Color(0.16, 0.34, 0.30), 0.85))
-		_flat_strip(Vector3(257.8, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.16, 0.34, 0.30) if k % 2 == 0 else Color(0.62, 0.16, 0.14), 0.85))
+		var west_glb := false
+		var east_glb := false
+		if k == 2:
+			# 马迭尔宾馆：西侧，41.0×23.3×17.15m，门廊朝 +X 对街
+			_hb_glb_landmark("LM_madier_hotel", 225.0 - 23.3 * 0.5, zc, -90.0, "马迭尔宾馆")
+			west_glb = true
+		if k == 3:
+			# 教育书店（原松浦洋行）：东侧，23.6×23.6×22.05m 红砖转角楼
+			_hb_glb_landmark("LM_jiaoyu_bookstore", 258.0 + 23.6 * 0.5, zc, 90.0, "教育书店")
+			east_glb = true
+		elif k >= 4 and k <= 6:
+			# 中央商城：东侧 50.8×36.96×22.0m，宽占 k=4~6 三个开间
+			if k == 4:
+				_hb_glb_landmark("LM_zhongyang_mall", 258.0 + 36.96 * 0.5, -659.0, 90.0, "中央商城")
+			east_glb = true
+		if not west_glb:
+			_hb_cs_building(-1.0, zc, float(heights[k]), colors[k])
+			_flat_strip(Vector3(225.4, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.62, 0.16, 0.14) if k % 2 == 0 else Color(0.16, 0.34, 0.30), 0.85))
+		if not east_glb:
+			_hb_cs_building(1.0, zc, float(heights[(k + 3) % 7]), colors[(k + 2) % 7])
+			_flat_strip(Vector3(257.8, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.16, 0.34, 0.30) if k % 2 == 0 else Color(0.62, 0.16, 0.14), 0.85))
 	# 街口牌楼：Blender 模型（正面朝南 +Z，给从雅园方向推过来的玩家看）
 	_hb_glb_prop("LM_central_street_gate", 241.6, 0.0, -512.0, 180.0)
 	_place_label("中央大街", Vector3(241.6, 12.0, -510.55), 0.0, 100, 0.017, Color(0.96, 0.84, 0.50))
