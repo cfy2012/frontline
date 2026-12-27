@@ -3687,8 +3687,8 @@ func _hb_approach() -> void:
 	_hb_glb_building("BLD_residential_6f", 158.0, 706.0, 0.0, 0.8, "松北住宅")
 	_hb_glb_building("BLD_residential_6f", 112.0, 688.0, 90.0, 1.0, "松北住宅")
 	_hb_glb_building("BLD_residential_6f", 120.0, 618.0, 0.0, 0.85, "松北住宅")
-	_hb_glb_building("BLD_residential_6f", 328.0, 660.0, 0.0, 1.0, "松北住宅")
-	_hb_glb_building("BLD_tower_b", 334.0, 710.0, 0.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 292.0, 648.0, 0.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_tower_b", 392.0, 732.0, 0.0, 1.0, "松北住宅")
 	_hb_glb_building("BLD_residential_6f", 388.0, 688.0, 90.0, 1.0, "松北住宅")
 	_hb_glb_building("BLD_residential_6f", 374.0, 624.0, 0.0, 0.8, "松北住宅")
 	# 大桥南引道检查站龙门架

@@ -223,15 +223,24 @@ func _pilot(delta: float) -> void:
 			global_position = np
 			_crash(np)
 			return
-		if drv.pitch >= -0.34 and drv.pitch <= 0.06 and fly_speed <= 42.0:
+		# 抬头离地：从地面/低空滑跑抬轮爬升，不再误判为撞地
+		if drv.pitch > 0.06:
+			np.y = maxf(np.y, gy + 0.02)
+			if np.y < gy + 0.06 and fly_speed < 26.0:
+				np.y = gy + 0.02
+			global_position = np
+		elif drv.pitch >= -0.34 and fly_speed <= 42.0:
+			# 准星压平/略低：缓降着陆停车
 			np.y = gy + 0.02
 			global_position = np
 			rotation = Vector3(0.0, drv.yaw, 0.0)
 			_land_parked()
 			return
-		global_position = np
-		_crash(Vector3(np.x, gy, np.z))
-		return
+		else:
+			# 俯冲撞地或速度过快贴地：坠毁
+			global_position = np
+			_crash(Vector3(np.x, gy, np.z))
+			return
 	global_position = np
 	# 机身姿态
 	var look_p: Vector3 = global_position + _aim_dir(drv.yaw, drv.pitch)
