@@ -3074,6 +3074,135 @@ func _hb_add(x: float, z: float, w: float, d: float, h: float, col: Color, tag :
 	_add_block(b, _hb_i)
 
 
+# ---------------- 哈尔滨 GLB 模型接入口 ----------------
+var _hb_glb_ps: Dictionary = {}
+var _hb_glb_aabb: Dictionary = {}
+var _hb_glb_cnt: int = 0
+
+
+func _hb_glb_info(model: String) -> AABB:
+	if _hb_glb_aabb.has(model):
+		return _hb_glb_aabb[model]
+	var ps: PackedScene = load("res://assets/models/%s.glb" % model) as PackedScene
+	if ps == null:
+		push_warning("缺失模型 " + model)
+		_hb_glb_aabb[model] = AABB()
+		return AABB()
+	var probe: Node3D = ps.instantiate() as Node3D
+	var box := AABB()
+	var first := true
+	for c in probe.get_children():
+		if c is MeshInstance3D and c.mesh != null:
+			var a: AABB = c.transform * c.mesh.get_aabb()
+			if first:
+				box = a
+				first = false
+			else:
+				box = box.merge(a)
+	probe.free()
+	_hb_glb_ps[model] = ps
+	_hb_glb_aabb[model] = box
+	return box
+
+
+func _hb_glb_node(model: String) -> Node3D:
+	_hb_glb_info(model)
+	var ps: PackedScene = _hb_glb_ps.get(model)
+	if ps == null:
+		return null
+	var n: Node3D = ps.instantiate() as Node3D
+	_hb_glb_cnt += 1
+	n.name = "%s_%d" % [model, _hb_glb_cnt]
+	return n
+
+
+# 静态模型（纪念物 / 桥塔 / 牌楼 / 桁架 / 栏杆）
+func _hb_glb_prop(model: String, x: float, y: float, z: float, yaw := 0.0, sc := 1.0, shadow := true) -> Node3D:
+	var node := _hb_glb_node(model)
+	if node == null:
+		return null
+	node.position = Vector3(x, y, z)
+	node.rotation_degrees = Vector3(0.0, yaw, 0.0)
+	node.scale = Vector3.ONE * sc
+	add_child(node)
+	if not shadow:
+		for m in node.find_children("*", "MeshInstance3D", true, false):
+			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+# 可摧毁 GLB 建筑：用模型真实包围盒做碰撞 / 占地，整体挂进 Building（可被炸塌）
+func _hb_glb_building(model: String, x: float, z: float, yaw := 0.0, sc := 1.0, feed := "建筑") -> Node3D:
+	var box: AABB = _hb_glb_info(model)
+	if box.size.x <= 0.0:
+		return null
+	var node := _hb_glb_node(model)
+	if node == null:
+		return null
+	var w: float = box.size.x * sc
+	var d: float = box.size.z * sc
+	var h: float = box.size.y * sc
+	if int(round(absf(yaw) / 90.0)) % 2 == 1:
+		var t: float = w
+		w = d
+		d = t
+	var bd = BuildingScript.new()
+	bd.world = self
+	bd.kind = "tower" if h >= 22.0 else "block"
+	bd.max_hp = clampf(w * d * h * 0.11, 900.0, 3600.0)
+	bd.hp = bd.max_hp
+	bd.score_award = 300
+	bd.feed_name = feed
+	bd.footprint = Rect2(Vector2(x, z), Vector2(w, d))
+	bd.height = h
+	bd.tint = Color(0.60, 0.58, 0.54)
+	bd.hollow = false
+	node.position = Vector3(0.0, -box.position.y * sc - h * 0.5, 0.0)
+	node.rotation_degrees = Vector3(0.0, yaw, 0.0)
+	node.scale = Vector3.ONE * sc
+	bd.add_child(node)
+	bd.visuals.append(node)
+	bd.add_child(_block_collision(w, h, d))
+	bd.position = Vector3(x, h * 0.5, z)
+	add_child(bd)
+	buildings.append(bd)
+	obstacles.append(Rect2(Vector2(x, z), Vector2(w, d)))
+	return node
+
+
+# 机库：空心碰撞（两侧墙 + 后墙 + 屋顶），正面门洞敞开，飞机可开进去
+func _hb_hangar(x: float, z: float, yaw := 0.0, sc := 1.0) -> void:
+	_hb_glb_prop("BLD_hangar", x, 0.0, z, yaw, sc)
+	var w: float = 30.43 * sc
+	var d: float = 22.3 * sc
+	var h: float = 10.1 * sc
+	var body := StaticBody3D.new()
+	body.position = Vector3(x, 0.0, z)
+	body.rotation_degrees = Vector3(0.0, yaw, 0.0)
+	add_child(body)
+	for sx in [-1.0, 1.0]:
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(0.6, h, d)
+		cs.shape = bs
+		cs.position = Vector3(sx * (w * 0.5 - 0.3), h * 0.5, 0.0)
+		body.add_child(cs)
+	var back := CollisionShape3D.new()
+	var bbs := BoxShape3D.new()
+	bbs.size = Vector3(w, h, 0.6)
+	back.shape = bbs
+	back.position = Vector3(0.0, h * 0.5, d * 0.5 - 0.3)
+	body.add_child(back)
+	var roof_cs := CollisionShape3D.new()
+	var rbs := BoxShape3D.new()
+	rbs.size = Vector3(w, 0.5, d)
+	roof_cs.shape = rbs
+	roof_cs.position = Vector3(0.0, h, 0.0)
+	body.add_child(roof_cs)
+	var swap: bool = int(round(absf(yaw) / 90.0)) % 2 == 1
+	obstacles.append(Rect2(Vector2(x, z), Vector2(d if swap else w, w if swap else d)))
+
+
 func _hb_mat(key: String, col: Color, emis := false, energy := 1.4) -> Material:
 	if _hb_mats.has(key):
 		return _hb_mats[key]
@@ -3433,6 +3562,25 @@ func _hb_bridge() -> void:
 			_beam(Vector3(xx, 0.2, zs), Vector3(xx, 15.0, zs + 18.0), 0.7, steel)
 			_beam(Vector3(xx, 0.2, zs + 36.0), Vector3(xx, 15.0, zs + 18.0), 0.7, steel)
 			_beam(Vector3(xx, 15.0, zs + 18.0), Vector3(xx, 15.0, zs + (30.0 if sz < 0.5 else -30.0)), 0.55, red)
+	# 斜拉桥 H 型桥塔（Blender 模型）：主跨两端各一座，桥面从双塔肢之间穿过
+	var cable_mat := Mats.metal(0.35, Color(0.74, 0.76, 0.78))
+	for tz in [z0 + 70.0, z1 - 70.0]:
+		_hb_glb_prop("LM_bridge_tower", main_x, 0.0, tz, 0.0, 1.0)
+		for sx in [-1.0, 1.0]:
+			var leg := StaticBody3D.new()
+			var lcs := CollisionShape3D.new()
+			var lbs := BoxShape3D.new()
+			lbs.size = Vector3(7.0, 101.5, 15.0)
+			lcs.shape = lbs
+			leg.add_child(lcs)
+			leg.position = Vector3(main_x + sx * 18.5, 50.75, tz)
+			add_child(leg)
+			# 斜拉索：塔身向两端桥面扇形拉索
+			for di in [-1.0, 1.0]:
+				for ci in range(6):
+					var cy: float = 66.0 + float(ci) * 5.5
+					var dz: float = di * (18.0 + float(ci) * 9.0)
+					_beam(Vector3(main_x + sx * 16.2, cy, tz), Vector3(main_x + sx * (main_w * 0.5 - 0.6), 1.2, tz + dz), 0.16, cable_mat)
 	# 桥头堡立柱（红白涂装）
 	for bz in [z0 + 3.0, z1 - 3.0]:
 		for sx in [-1.0, 1.0]:
@@ -3468,16 +3616,12 @@ func _hb_bridge() -> void:
 		arc.shape = arbs
 		arc.position = Vector3(sx * (alt_w * 0.5 - 0.2), 0.7, 0)
 		alt_body.add_child(arc)
-		for hy in [0.7, 1.35, 8.5]:
-			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), hy, az0), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), hy, az1), 0.28, steel)
-		for pz in range(0, int(alen / 12.0) + 1):
-			var pzz: float = az0 + float(pz) * 12.0
-			_toBeamV(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.5, pzz), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.6, pzz), 0.22, steel)
-		# 斜撑
-		for pz in range(0, int(alen / 24.0)):
-			var z1c: float = az0 + float(pz) * 24.0
-			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.6, z1c), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.4, z1c + 12.0), 0.16, red)
-			_beam(Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 8.4, z1c), Vector3(alt_x + sx * (alt_w * 0.5 + 0.1), 0.6, z1c + 12.0), 0.16, red)
+	# 滨洲铁路桥钢桁架：Blender 模型每跨 12.84m，沿桥长首尾相接
+	var truss_len: float = 12.84
+	var truss_n: int = int(alen / truss_len)
+	var truss_z0: float = azc - float(truss_n) * truss_len * 0.5
+	for ti in range(truss_n):
+		_hb_glb_prop("LM_railway_truss", alt_x, 0.02, truss_z0 + (float(ti) + 0.5) * truss_len)
 
 
 func _toBeamV(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
@@ -3501,20 +3645,20 @@ func _hb_yayuan() -> void:
 	lintel.position = Vector3(241.6, 6.3, 800.0)
 	add_child(lintel)
 	_place_label("雅园小区", Vector3(241.6, 6.5, 801.1), 0.0, 170, 0.013, Color(0.94, 0.82, 0.52))
-	# 西侧住宅
-	_hb_add(164.0, 892.0, 34.0, 12.0, 21.0, c1)
-	_hb_add(164.0, 846.0, 34.0, 12.0, 24.0, c2)
-	_hb_add(122.0, 864.0, 12.0, 46.0, 18.0, c1)
-	_hb_add(196.0, 788.0, 26.0, 11.0, 12.0, Color(0.58, 0.44, 0.34))
-	_hb_add(146.0, 782.0, 30.0, 16.0, 15.0, c2)
-	_hb_add(198.0, 744.0, 24.0, 12.0, 18.0, c1)
-	_hb_add(118.0, 760.0, 18.0, 30.0, 11.0, c2)
+	# 西侧住宅（Blender 实景楼模：6 层砖混 + 高层点式 / 板式）
+	_hb_glb_building("BLD_residential_6f", 164.0, 892.0, 0.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_tower_b", 168.0, 846.0, 90.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 122.0, 868.0, 90.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 196.0, 788.0, 0.0, 0.86, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 146.0, 782.0, 0.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_tower_b", 198.0, 744.0, 0.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 118.0, 760.0, 90.0, 1.0, "雅园住宅")
 	# 东侧住宅（让出停机跑道 x 310..350, z 797..927）
-	_hb_add(292.0, 786.0, 30.0, 12.0, 16.0, c2)
-	_hb_add(292.0, 738.0, 30.0, 14.0, 21.0, c1)
-	_hb_add(360.0, 766.0, 26.0, 14.0, 12.0, c2)
-	_hb_add(302.0, 690.0, 34.0, 12.0, 14.0, c1)
-	_hb_add(364.0, 706.0, 22.0, 12.0, 18.0, c2)
+	_hb_glb_building("BLD_residential_6f", 292.0, 786.0, 0.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_tower_a", 292.0, 738.0, 90.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 360.0, 766.0, 0.0, 0.9, "雅园住宅")
+	_hb_glb_building("BLD_residential_6f", 302.0, 690.0, 0.0, 1.0, "雅园住宅")
+	_hb_glb_building("BLD_tower_b", 364.0, 706.0, 0.0, 1.0, "雅园住宅")
 	# 小区围墙（留出大门）
 	_hb_wall(Vector3(190.0, 0.0, 906.0), 74.0, 0.36, 1.8, brick)
 	_hb_wall(Vector3(190.0, 0.0, 748.0), 74.0, 0.36, 1.8, brick)
@@ -3539,14 +3683,14 @@ func _hb_approach() -> void:
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var c1 := Color(0.62, 0.58, 0.52)
 	var c2 := Color(0.52, 0.48, 0.44)
-	_hb_add(160.0, 662.0, 30.0, 14.0, 20.0, c1)
-	_hb_add(158.0, 706.0, 26.0, 12.0, 10.0, c2)
-	_hb_add(112.0, 688.0, 12.0, 40.0, 16.0, c1)
-	_hb_add(120.0, 618.0, 18.0, 22.0, 13.0, c2)
-	_hb_add(328.0, 660.0, 32.0, 14.0, 18.0, c2)
-	_hb_add(334.0, 710.0, 26.0, 12.0, 24.0, c1)
-	_hb_add(388.0, 688.0, 14.0, 36.0, 14.0, c2)
-	_hb_add(374.0, 624.0, 18.0, 20.0, 12.0, c1)
+	_hb_glb_building("BLD_residential_6f", 160.0, 662.0, 0.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 158.0, 706.0, 0.0, 0.8, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 112.0, 688.0, 90.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 120.0, 618.0, 0.0, 0.85, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 328.0, 660.0, 0.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_tower_b", 334.0, 710.0, 0.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 388.0, 688.0, 90.0, 1.0, "松北住宅")
+	_hb_glb_building("BLD_residential_6f", 374.0, 624.0, 0.0, 0.8, "松北住宅")
 	# 大桥南引道检查站龙门架
 	for gx in [226.6, 256.6]:
 		_hb_res(Vector3(gx, 0.0, 600.0), 0.5, 7.2, steel)
@@ -3593,17 +3737,8 @@ func _hb_roundabout() -> void:
 	curb.scale = Vector3(1.0, 0.5, 1.0)
 	curb.position = Vector3(241.6, 0.10, 200.0)
 	add_child(curb)
-	# 中心纪念碑：方形碑体 + 球顶
-	_flat_strip(Vector3(241.6, 0.7, 200.0), Vector3(4.6, 1.4, 4.6), stone)
-	_flat_strip(Vector3(241.6, 5.6, 200.0), Vector3(2.6, 9.2, 2.6), Mats.pbr("Concrete034", 0.9, Color(0.72, 0.70, 0.66), 1.5))
-	var orb := MeshInstance3D.new()
-	var om := SphereMesh.new()
-	om.radius = 1.5
-	om.height = 3.0
-	orb.mesh = om
-	orb.material_override = Mats.metal(0.3, Color(0.72, 0.62, 0.30))
-	orb.position = Vector3(241.6, 11.4, 200.0)
-	add_child(orb)
+	# 中心纪念碑：Blender 实景模型（台阶 + 浮雕碑身 + 金球尖顶）
+	_hb_glb_prop("LM_roundabout_monument", 241.6, 0.42, 200.0)
 	# 碰撞与寻路：绿心整体占位
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -3635,13 +3770,13 @@ func _hb_xingguangyao() -> void:
 	# 星光耀双子商场
 	_hb_add(188.0, -330.0, 48.0, 58.0, 22.0, glass)
 	_hb_add(296.0, -330.0, 48.0, 58.0, 26.0, stone)
-	# 周边高层
-	_hb_add(150.0, -410.0, 24.0, 24.0, 58.0, Color(0.72, 0.68, 0.60), "tower")
-	_hb_add(118.0, -382.0, 20.0, 20.0, 46.0, Color(0.64, 0.62, 0.58), "tower")
-	_hb_add(344.0, -412.0, 24.0, 24.0, 62.0, Color(0.74, 0.70, 0.62), "tower")
-	_hb_add(376.0, -380.0, 20.0, 20.0, 48.0, Color(0.66, 0.64, 0.60), "tower")
-	_hb_add(108.0, -330.0, 18.0, 30.0, 34.0, Color(0.60, 0.56, 0.50), "tower")
-	_hb_add(378.0, -330.0, 18.0, 30.0, 38.0, Color(0.62, 0.58, 0.52), "tower")
+	# 周边高层（Blender 实景楼模：玻璃幕墙写字楼 + 板式 / 点式高层）
+	_hb_glb_building("BLD_tower_c", 150.0, -410.0, 0.0, 1.0, "星光耀高层")
+	_hb_glb_building("BLD_tower_b", 118.0, -382.0, 0.0, 1.0, "星光耀高层")
+	_hb_glb_building("BLD_tower_c", 344.0, -412.0, 0.0, 1.0, "星光耀高层")
+	_hb_glb_building("BLD_tower_a", 376.0, -380.0, 0.0, 1.0, "星光耀高层")
+	_hb_glb_building("BLD_tower_b", 108.0, -330.0, 90.0, 1.0, "星光耀高层")
+	_hb_glb_building("BLD_tower_a", 378.0, -330.0, 90.0, 1.0, "星光耀高层")
 	# 广场入口牌楼
 	var steel := Mats.pbr_metal("MetalPlates013", 0.22, _hb_tex_tint("MetalPlates013", Color(0.22, 0.24, 0.27), 1.0), 0.6, 1.3)
 	for gx in [222.6, 260.6]:
@@ -3697,6 +3832,46 @@ func _hb_xingguangyao() -> void:
 	_planter(Vector3(254.0, 0.0, -276.0))
 
 
+func _hb_cs_building(side: float, zc: float, h: float, col: Color) -> void:
+	# side=-1 西侧楼(x≈214) 朝 +X；side=+1 东侧楼(x≈269) 朝 -X
+	var sc: float = clampf(h / 18.42, 0.78, 1.0)
+	var hh: float = h
+	var front_x: float = 225.0 if side < 0.0 else 258.0
+	var body_cx: float = front_x + side * 9.0
+	var bd = BuildingScript.new()
+	bd.world = self
+	bd.kind = "block"
+	bd.max_hp = clampf(18.0 * 20.7 * hh * 0.13, 900.0, 3200.0)
+	bd.hp = bd.max_hp
+	bd.score_award = 220
+	bd.feed_name = "中央大街老楼"
+	bd.footprint = Rect2(Vector2(body_cx, zc), Vector2(18.6, 20.7 * sc))
+	bd.height = hh
+	bd.tint = col
+	bd.hollow = false
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(18.0, hh, 20.7 * sc)
+	body.mesh = bm
+	body.material_override = _hb_block_mat(col, "", _hb_i)
+	body.position = Vector3(body_cx, hh * 0.5, zc)
+	add_child(body)
+	bd.visuals.append(body)
+	# 临街立面：Blender 欧式立面模块（默认正面朝 -Z）
+	var facade := _hb_glb_node("LM_central_street")
+	if facade != null:
+		facade.scale = Vector3.ONE * sc
+		facade.rotation_degrees = Vector3(0.0, -90.0 if side < 0.0 else 90.0, 0.0)
+		facade.position = Vector3(front_x + side * 1.1 * sc, 0.0, zc)
+		add_child(facade)
+		bd.visuals.append(facade)
+	bd.add_child(_block_collision(18.6, hh, 20.7 * sc))
+	bd.position = Vector3(body_cx, hh * 0.5, zc)
+	add_child(bd)
+	buildings.append(bd)
+	obstacles.append(bd.footprint)
+
+
 func _hb_central_street() -> void:
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var brick := Mats.pbr("Bricks097", 0.32, _hb_tex_tint("Bricks097", Color(0.44, 0.17, 0.13), 1.0), 1.5)
@@ -3711,16 +3886,23 @@ func _hb_central_street() -> void:
 	# 两侧欧式骑楼立面
 	for k in range(7):
 		var zc: float = -532.0 - float(k) * 25.4
-		_hb_add(214.0, zc, 22.0, 22.0, float(heights[k]), colors[k])
-		_hb_add(269.2, zc, 22.0, 22.0, float(heights[(k + 3) % 7]), colors[(k + 2) % 7])
+		_hb_cs_building(-1.0, zc, float(heights[k]), colors[k])
+		_hb_cs_building(1.0, zc, float(heights[(k + 3) % 7]), colors[(k + 2) % 7])
 		# 一层遮阳篷
 		_flat_strip(Vector3(225.4, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.62, 0.16, 0.14) if k % 2 == 0 else Color(0.16, 0.34, 0.30), 0.85))
 		_flat_strip(Vector3(257.8, 3.4, zc), Vector3(2.4, 0.16, 16.0), Mats.flat(Color(0.16, 0.34, 0.30) if k % 2 == 0 else Color(0.62, 0.16, 0.14), 0.85))
-	# 街口牌楼
-	for gx in [227.4, 255.8]:
-		_flat_strip(Vector3(gx, 4.6, -512.0), Vector3(2.0, 9.2, 2.0), brick)
-	_flat_strip(Vector3(241.6, 9.6, -512.0), Vector3(34.0, 1.4, 2.0), brick)
-	_place_label("中央大街", Vector3(241.6, 9.7, -510.9), 0.0, 200, 0.016, Color(0.96, 0.84, 0.50))
+	# 街口牌楼：Blender 模型（正面朝南 +Z，给从雅园方向推过来的玩家看）
+	_hb_glb_prop("LM_central_street_gate", 241.6, 0.0, -512.0, 180.0)
+	_place_label("中央大街", Vector3(241.6, 12.0, -510.55), 0.0, 100, 0.017, Color(0.96, 0.84, 0.50))
+	for gx in [226.6, 256.6]:
+		var gbody := StaticBody3D.new()
+		var gcs := CollisionShape3D.new()
+		var gbs := BoxShape3D.new()
+		gbs.size = Vector3(1.8, 12.0, 3.0)
+		gcs.shape = gbs
+		gbody.add_child(gcs)
+		gbody.position = Vector3(gx, 6.0, -512.0)
+		add_child(gbody)
 	# 有轨电车钢轨（装饰）
 	_flat_strip(Vector3(239.2, 0.036, -608.0), Vector3(0.12, 0.012, 198.0), rail)
 	_flat_strip(Vector3(244.0, 0.036, -608.0), Vector3(0.12, 0.012, 198.0), rail)
@@ -3764,26 +3946,8 @@ func _hb_monument() -> void:
 	var mz := -866.0
 	# 广场铺装与台阶基座
 	_flat_strip(Vector3(mx, 0.015, -846.0), Vector3(96.0, 0.02, 158.0), Mats.pbr("PavingStones128", 0.24, _hb_tex_tint("PavingStones128", Color(0.64, 0.62, 0.58), 1.0), 1.5))
-	_hb_res(Vector3(mx, 0.0, mz), 14.0, 0.55, stone)
-	_hb_res(Vector3(mx, 0.55, mz), 11.0, 0.55, light_stone)
-	_hb_res(Vector3(mx, 1.1, mz), 8.0, 0.6, stone)
-	# 主碑柱
-	_hb_res(Vector3(mx, 1.7, mz + 3.0), 2.4, 30.0, light_stone)
-	_hb_res(Vector3(mx, 1.7, mz + 3.0), 3.0, 2.2, stone)
-	# 碑顶雕像（抽象人像）
-	_hb_res(Vector3(mx, 31.7, mz + 3.0), 1.0, 4.2, Mats.metal(0.5, Color(0.42, 0.34, 0.20)))
-	var head := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.75
-	sm.height = 1.5
-	head.mesh = sm
-	head.material_override = Mats.metal(0.5, Color(0.42, 0.34, 0.20))
-	head.position = Vector3(mx, 36.6, mz + 3.0)
-	add_child(head)
-	# 环碑柱廊：八根石柱
-	for k in range(8):
-		var a: float = float(k) / 8.0 * TAU + 0.39
-		_hb_res(Vector3(mx + cos(a) * 15.5, 0.0, mz + sin(a) * 15.5), 0.9, 9.5, stone)
+	# 防洪纪念塔：Blender 实景模型（三层圆台 + 半圆柱廊 + 浮雕塔身 + 顶部群雕，总高 27.6m）
+	_hb_glb_prop("LM_flood_monument", mx, 0.0, mz)
 	# 前方喷泉水池
 	_flat_strip(Vector3(mx, 0.3, -802.0), Vector3(22.0, 0.6, 11.0), stone)
 	var wpool := _flat_strip(Vector3(mx, 0.62, -802.0), Vector3(20.4, 0.06, 9.4), Mats.flat(Color(0.12, 0.40, 0.54), 0.06, 0.5))
@@ -3793,7 +3957,7 @@ func _hb_monument() -> void:
 	var mbody := StaticBody3D.new()
 	var mcs := CollisionShape3D.new()
 	var mcyl := CylinderShape3D.new()
-	mcyl.radius = 14.2
+	mcyl.radius = 11.4
 	mcyl.height = 2.2
 	mcs.shape = mcyl
 	mcs.position = Vector3(mx, 1.1, mz)
@@ -3821,13 +3985,13 @@ func _hb_monument() -> void:
 		flag.position = Vector3(mx + fx + 1.15, 11.3, -778.0)
 		add_child(flag)
 	# 东侧与北侧楼群（西侧让出敌方停机跑道 x 125..155, z -907..-797）
-	_hb_add(104.0, -834.0, 30.0, 40.0, 18.0, Color(0.56, 0.54, 0.50))
-	_hb_add(78.0, -900.0, 26.0, 28.0, 14.0, Color(0.60, 0.56, 0.50))
-	_hb_add(334.0, -830.0, 36.0, 40.0, 18.0, Color(0.58, 0.56, 0.52))
-	_hb_add(352.0, -900.0, 30.0, 30.0, 22.0, Color(0.62, 0.58, 0.52))
-	_hb_add(390.0, -850.0, 22.0, 54.0, 30.0, Color(0.66, 0.62, 0.56), "tower")
-	_hb_add(190.0, -940.0, 46.0, 16.0, 28.0, Color(0.70, 0.66, 0.58), "tower")
-	_hb_add(304.0, -940.0, 46.0, 16.0, 32.0, Color(0.68, 0.64, 0.56), "tower")
+	_hb_glb_building("BLD_residential_6f", 102.0, -838.0, 0.0, 1.05, "江畔住宅")
+	_hb_glb_building("BLD_tower_b", 80.0, -898.0, 0.0, 1.0, "江畔住宅")
+	_hb_glb_building("BLD_residential_6f", 338.0, -838.0, 0.0, 1.25, "江畔住宅")
+	_hb_glb_building("BLD_residential_6f", 352.0, -900.0, 0.0, 1.1, "江畔住宅")
+	_hb_glb_building("BLD_tower_a", 392.0, -846.0, 0.0, 1.0, "江畔高层")
+	_hb_glb_building("BLD_tower_c", 190.0, -940.0, 90.0, 1.0, "江畔高层")
+	_hb_glb_building("BLD_tower_c", 304.0, -940.0, 90.0, 1.0, "江畔高层")
 	# 掩体
 	_sandbag_line(Vector3(233.0, 0.0, -820.0), 6.0, 7, sand)
 	_sandbag_line(Vector3(250.0, 0.0, -838.0), 94.0, 6, sand)
@@ -3853,6 +4017,13 @@ func _hb_airfields() -> void:
 	_flat_strip(Vector3(140.0, 0.03, -852.0), Vector3(0.5, 0.012, 96.0), yellow)
 	for k in range(8):
 		_flat_strip(Vector3(140.0, 0.03, -902.0 + float(k) * 13.0), Vector3(24.0, 0.012, 0.5), white)
+	# 机库与塔台：Blender 模型（我方机场门朝南 +Z，敌方机场门朝北 -Z）
+	_hb_hangar(368.0, 912.0, 180.0, 1.0)
+	_hb_glb_prop("LM_air_tower", 356.0, 0.0, 800.0, 180.0)
+	_glb_static_box(356.0, 800.0, 9.0, 9.0, 22.3)
+	_hb_hangar(172.0, -846.0, 0.0, 1.0)
+	_hb_glb_prop("LM_air_tower", 118.0, 0.0, -792.0, 0.0)
+	_glb_static_box(118.0, -792.0, 9.0, 9.0, 22.3)
 
 
 func _hb_cover() -> void:
@@ -3902,6 +4073,20 @@ func _hb_greenery() -> void:
 				continue
 			if _spot_free(float(bx), bz, 1.5):
 				_tree(Vector3(float(bx), 0.0, bz))
+	# 江边石柱铁艺栏杆：Blender 模型（6.12m 一段）沿南北驳岸铺设，给两座桥留出开口
+	if not river_cfg.is_empty():
+		var rz0: float = float(river_cfg.get("z0", 250.0)) - 1.3
+		var rz1: float = float(river_cfg.get("z1", 570.0)) + 1.3
+		var rmx: float = float(river_cfg.get("main_x", 241.6))
+		var rmw: float = float(river_cfg.get("main_w", 26.0))
+		var rax: float = float(river_cfg.get("alt_x", 430.0))
+		var raw: float = float(river_cfg.get("alt_w", 12.0))
+		for bz in [rz0, rz1]:
+			var rx: float = 66.0
+			while rx <= 416.0:
+				if absf(rx - rmx) > rmw * 0.5 + 3.6 and absf(rx - rax) > raw * 0.5 + 3.4:
+					_hb_glb_prop("LM_river_railing", rx, 0.0, bz, 0.0, 1.0, false)
+				rx += 6.12
 	# 红绿灯：主要路口
 	var lights := [
 		[226.4, 696.0, 0.0], [256.8, 714.0, 180.0],
