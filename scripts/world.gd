@@ -324,15 +324,23 @@ func _setup_env() -> void:
 	env.fog_sky_affect = 0.6
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = float(map_def.get("exposure", 1.05))
+	env.tonemap_white = 4.5
 	env.ssao_enabled = true
-	env.ssao_intensity = 1.5
-	env.ssao_radius = 1.2
+	env.ssao_intensity = 2.4
+	env.ssao_radius = 1.6
+	env.ssao_ao_channel_affect = 0.35
+	env.ssil_enabled = true
+	env.ssil_intensity = 0.85
+	env.ssil_radius = 4.0
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
-	env.glow_bloom = 0.12
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.1
+	env.glow_hdr_scale = 2.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.adjustment_enabled = true
 	env.adjustment_saturation = float(map_def.get("saturation", 1.18))
-	env.adjustment_contrast = 1.08
+	env.adjustment_contrast = 1.12
 	we.environment = env
 	add_child(we)
 	env_res = env
@@ -343,6 +351,9 @@ func _setup_env() -> void:
 	sun.light_energy = float(map_def.get("sun_energy", 2.5))
 	sun.light_color = map_def.get("sun_color", Color(1.0, 0.84, 0.66))
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.4
+	sun.shadow_normal_bias = 1.2
+	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 300.0
 	add_child(sun)
 	sun_node = sun
@@ -355,6 +366,7 @@ func apply_quality(q: int) -> void:
 	match q:
 		0:
 			env_res.ssao_enabled = false
+			env_res.ssil_enabled = false
 			env_res.glow_enabled = false
 			if sun_node != null:
 				sun_node.shadow_enabled = false
@@ -363,6 +375,7 @@ func apply_quality(q: int) -> void:
 				vp.scaling_3d_scale = 0.85
 		1:
 			env_res.ssao_enabled = false
+			env_res.ssil_enabled = false
 			env_res.glow_enabled = true
 			if sun_node != null:
 				sun_node.shadow_enabled = true
@@ -372,6 +385,7 @@ func apply_quality(q: int) -> void:
 				vp.scaling_3d_scale = 1.0
 		2:
 			env_res.ssao_enabled = true
+			env_res.ssil_enabled = true
 			env_res.glow_enabled = true
 			if sun_node != null:
 				sun_node.shadow_enabled = true
@@ -381,9 +395,10 @@ func apply_quality(q: int) -> void:
 				vp.scaling_3d_scale = 1.0
 		_:
 			env_res.ssao_enabled = true
-			env_res.ssao_intensity = 1.9
+			env_res.ssao_intensity = 2.4
+			env_res.ssil_enabled = true
 			env_res.glow_enabled = true
-			env_res.glow_intensity = 0.7
+			env_res.glow_intensity = 0.6
 			if sun_node != null:
 				sun_node.shadow_enabled = true
 				sun_node.directional_shadow_max_distance = 430.0
@@ -623,7 +638,7 @@ func _hb_block_mat(col: Color, tag: String, idx: int) -> Material:
 	var sat: float = (mx - mn) / maxf(mx, 0.001)
 	if col.r > col.g * 1.18 and col.r > col.b * 1.28:
 		var bt := "Bricks051" if idx % 2 == 0 else "Bricks097"
-		return Mats.pbr(bt, 0.30, _hb_tex_tint(bt, col, 1.1), 1.4)
+		return Mats.pbr(bt, 0.85, _hb_tex_tint(bt, col, 1.1), 1.4)
 	if mx < 0.30:
 		return Mats.pbr("Rock030", 0.22, _hb_tex_tint("Rock030", col, 1.15), 1.3)
 	if sat < 0.12:
@@ -3669,7 +3684,7 @@ func _toBeamV(a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
 
 
 func _hb_yayuan() -> void:
-	var brick := Mats.pbr("Bricks051", 0.34, _hb_tex_tint("Bricks051", Color(0.46, 0.17, 0.13), 1.0), 1.5)
+	var brick := Mats.pbr("Bricks051", 0.85, _hb_tex_tint("Bricks051", Color(0.46, 0.17, 0.13), 1.0), 1.5)
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
 	var concrete := Mats.pbr("Concrete016", 0.8, Color(0.62, 0.60, 0.56), 1.4)
 	var c1 := Color(0.74, 0.66, 0.54)
@@ -3914,7 +3929,7 @@ func _hb_cs_building(side: float, zc: float, h: float, col: Color) -> void:
 
 func _hb_central_street() -> void:
 	var sand := Mats.flat(Color(0.44, 0.40, 0.30), 0.95)
-	var brick := Mats.pbr("Bricks097", 0.32, _hb_tex_tint("Bricks097", Color(0.44, 0.17, 0.13), 1.0), 1.5)
+	var brick := Mats.pbr("Bricks097", 0.80, _hb_tex_tint("Bricks097", Color(0.44, 0.17, 0.13), 1.0), 1.5)
 	var rail := Mats.metal(0.5, Color(0.22, 0.23, 0.24))
 	var wood := Mats.pbr("Planks037A", 0.45, _hb_tex_tint("Planks037A", Color(0.36, 0.25, 0.16), 1.0), 1.3)
 	var colors := [
