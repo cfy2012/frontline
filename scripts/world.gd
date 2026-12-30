@@ -621,18 +621,50 @@ func _hb_tex_tint(tex: String, col: Color, gain := 1.0) -> Color:
 	return Color(clampf(col.r * gain / maxf(a.r, 0.05), 0.0, 2.4), clampf(col.g * gain / maxf(a.g, 0.05), 0.0, 2.4), clampf(col.b * gain / maxf(a.b, 0.05), 0.0, 2.4))
 
 
-# 哈尔滨城市楼群：按色系分配真实 PBR 外墙贴图
-func _hb_block_mat(col: Color, tag: String, idx: int) -> Material:
-	if tag == "tower":
-		return Mats.pbr("Plaster001", 0.16, _hb_tex_tint("Plaster001", col, 1.0), 1.1)
+# 哈尔滨城市楼群材质：程序化立面 shader（窗洞/窗框/腰线/檐口/雨痕/随机亮灯窗），矮墙和暗色构件走原贴图
+var _hb_facade_sh: Shader = null
+var _hb_facade_cache: Dictionary = {}
+
+
+func _hb_facade_mat(col: Color, h: float, idx: int, curtain: bool, lit_ratio: float) -> ShaderMaterial:
+	if _hb_facade_sh == null:
+		_hb_facade_sh = load("res://shaders/building_facade.gdshader") as Shader
+	if _hb_facade_sh == null:
+		return null
+	var m := ShaderMaterial.new()
+	m.shader = _hb_facade_sh
+	var wc: Color = col
+	var glass_tint := Color(0.18 + col.b * 0.30, 0.24 + col.g * 0.25, 0.32 + col.r * 0.30)
+	if curtain:
+		# 玻璃幕墙：楼板压暗、整面偏冷色玻璃
+		wc = Color(col.r * 0.60 + 0.16, col.g * 0.64 + 0.18, col.b * 0.72 + 0.20)
+		glass_tint = Color(0.16 + col.b * 0.55, 0.24 + col.b * 0.50, 0.34 + col.b * 0.50)
+	var trim := Color(clampf(wc.r * 0.55 + 0.44, 0.0, 1.0), clampf(wc.g * 0.55 + 0.44, 0.0, 1.0), clampf(wc.b * 0.55 + 0.44, 0.0, 1.0))
+	m.set_shader_parameter("wall_color", wc)
+	m.set_shader_parameter("trim_color", trim)
+	m.set_shader_parameter("glass_color", Color(0.05, 0.08, 0.12))
+	m.set_shader_parameter("glass_tint", glass_tint)
+	m.set_shader_parameter("lit_color", Color(1.0, 0.72, 0.38))
+	m.set_shader_parameter("bay_w", 2.5 if curtain else 3.3)
+	m.set_shader_parameter("floor_h", 3.7 if curtain else 3.1)
+	m.set_shader_parameter("win_w", 1.55)
+	m.set_shader_parameter("win_h", 1.75)
+	m.set_shader_parameter("lit_ratio", clampf(lit_ratio, 0.0, 1.0))
+	m.set_shader_parameter("seed", fmod(float(idx) * 0.61803, 37.0) + 0.37)
+	m.set_shader_parameter("bldg_h", h)
+	m.set_shader_parameter("curtain", 1.0 if curtain else 0.0)
+	return m
+
+
+func _hb_block_mat(col: Color, tag: String, idx: int, h := 12.0) -> Material:
 	if tag == "dark":
-		var dm := Mats.pbr_metal("MetalPlates013", 0.16, _hb_tex_tint("MetalPlates013", Color(0.30, 0.31, 0.33), 1.0), 0.55, 1.2)
-		return dm
-	if col.b > col.r * 1.25 and col.r < 0.30:
-		# 玻璃幕墙：冷色金属板 + 高金属度低粗糙
-		var gm := Mats.pbr_metal("MetalPlates013", 0.10, _hb_tex_tint("MetalPlates013", Color(col.r * 1.5, col.g * 1.5, col.b * 1.6), 1.0), 0.78, 1.0)
-		gm.roughness = 0.30
-		return gm
+		return Mats.pbr_metal("MetalPlates013", 0.16, _hb_tex_tint("MetalPlates013", Color(0.30, 0.31, 0.33), 1.0), 0.55, 1.2)
+	if h >= 5.0:
+		var curtain: bool = (tag == "tower") or (col.b > col.r * 1.25 and col.r < 0.30)
+		var fm := _hb_facade_mat(col, h, idx, curtain, 0.10 if curtain else 0.17)
+		if fm != null:
+			return fm
+	# 矮墙 / shader 加载失败：退回原贴图方案
 	var mx: float = maxf(col.r, maxf(col.g, col.b))
 	var mn: float = minf(col.r, minf(col.g, col.b))
 	var sat: float = (mx - mn) / maxf(mx, 0.001)
@@ -666,7 +698,7 @@ func _add_block(b: Array, idx: int) -> void:
 	bm.size = Vector3(w, h, d)
 	mi.mesh = bm
 	if map_def.get("gen", "") == "harbin" and not GS.edit_mode:
-		mi.material_override = _hb_block_mat(col, tag, idx)
+		mi.material_override = _hb_block_mat(col, tag, idx, h)
 	elif idx % 5 == 3:
 		mi.material_override = Mats.metal(0.5, Color(0.42, 0.43, 0.45))
 	else:
@@ -3908,7 +3940,7 @@ func _hb_cs_building(side: float, zc: float, h: float, col: Color) -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(18.0, hh, 20.7 * sc)
 	body.mesh = bm
-	body.material_override = _hb_block_mat(col, "", _hb_i)
+	body.material_override = _hb_block_mat(col, "", _hb_i, hh)
 	body.position = Vector3(body_cx, hh * 0.5, zc)
 	add_child(body)
 	bd.visuals.append(body)
