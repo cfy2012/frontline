@@ -1,5 +1,7 @@
 extends StaticBody3D
 
+const Fracture := preload("res://scripts/fracture.gd")
+
 # 可摧毁建筑：挂血量 → 受击冒烟 → 塌陷成废墟，同时修改导航网格。
 # 由 world 在生成建筑时挂到原来的 StaticBody3D 上（脚本替换），碰撞体保持不变。
 
@@ -45,6 +47,49 @@ var _breach_root: Node3D = null
 var _grade := 0
 var _hole_mat: StandardMaterial3D = null
 var _rebar_mat: StandardMaterial3D = null
+# ---- 粉碎式解体（战地式可破坏物件）：物理碎块池 + 命中记忆 ----
+static var _s_shards: Array = []
+static var _s_phys_chunks: Array = []
+const MAX_PHYS_CHUNKS := 170
+static var _s_chunk_mat_cache: Dictionary = {}
+var _last_hit_pos := Vector3.ZERO
+var _has_hit_pos := false
+var _used_fragments := false
+var _fracture_rng := RandomNumberGenerator.new()
+
+
+static func _pick_shard(rng: RandomNumberGenerator) -> Mesh:
+	if _s_shards.is_empty():
+		_s_shards = Fracture.unit_shards()
+	return _s_shards[rng.randi() % _s_shards.size()]
+
+
+static func _chunk_mat(col: Color) -> StandardMaterial3D:
+	var k: String = "%0.2f_%0.2f_%0.2f" % [col.r, col.g, col.b]
+	if _s_chunk_mat_cache.has(k):
+		return _s_chunk_mat_cache[k]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.93
+	m.metallic = 0.0
+	m.metallic_specular = 0.15
+	_s_chunk_mat_cache[k] = m
+	return m
+
+
+# 登记一个物理碎块；超出上限就把最老的碎块回收（避免连炸十几栋楼后 RigidBody 无限堆积）
+static func _track_phys(rb: RigidBody3D) -> void:
+	var alive: Array = []
+	for x in _s_phys_chunks:
+		if is_instance_valid(x):
+			alive.append(x)
+	_s_phys_chunks = alive
+	while _s_phys_chunks.size() >= MAX_PHYS_CHUNKS:
+		var old = _s_phys_chunks.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+	_s_phys_chunks.append(rb)
 
 
 func _ensure_struct() -> void:
@@ -116,6 +161,7 @@ func _debris_mat_for(col: Color) -> StandardMaterial3D:
 		return _s_debris_mats[k]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = base
+	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.92
 	_s_debris_mats[k] = m
 	return m
@@ -128,6 +174,7 @@ func _rubble_mat_for(col: Color) -> StandardMaterial3D:
 		return _s_rubble_tints[k]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = base
+	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.96
 	_s_rubble_tints[k] = m
 	return m
@@ -362,13 +409,14 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 		_breach_root = Node3D.new()
 		_breach_root.name = "Breach_" + str(get_instance_id())
 		world.add_child(_breach_root)
+	# 真实三维破洞：随机撕裂轮廓 + 向内凹陷的洞壁 + 暗底（不再是贴墙一块黑平面）
 	var h := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(sw, sh)
-	h.mesh = qm
-	h.material_override = _hole_mat
+	var hole_depth: float = 0.62 if small_only else 1.45
+	rng.seed = hash(str(get_instance_id()) + "_h" + str(Time.get_ticks_usec()) + "_" + str(col) + "_" + str(row))
+	h.mesh = Fracture.hole_mesh(rng, sw, sh, hole_depth, tint)
+	h.material_override = Fracture.hole_material()
 	h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	h.position = wp + nrm * 0.09
+	h.position = wp + nrm * 0.02
 	match face:
 		0: h.rotation.y = -PI * 0.5
 		1: h.rotation.y = PI * 0.5
@@ -381,7 +429,7 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 	var n_edge: int = 8 if small_only else 14
 	for i in range(n_edge):
 		var c := MeshInstance3D.new()
-		c.mesh = _s_chunk
+		c.mesh = _pick_shard(rng)
 		c.material_override = dm if i % 3 != 0 else _s_rubble_mat
 		var t: float = rng.randf_range(-0.5, 0.5)
 		var on_v: bool = i % 2 == 0
@@ -408,7 +456,7 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 		# 残留的楼板 / 梁（压在洞口下沿）
 		for i in range(2):
 			var sl := MeshInstance3D.new()
-			sl.mesh = _s_chunk
+			sl.mesh = _pick_shard(rng)
 			sl.material_override = dm
 			sl.scale = Vector3(sw * rng.randf_range(0.7, 1.0), 0.22, rng.randf_range(0.7, 1.3))
 			sl.position = wp + Vector3(0, -sh * 0.5 + 0.12 + float(i) * 0.3, 0) - nrm * rng.randf_range(0.1, 0.5)
@@ -418,7 +466,7 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 		# 墙脚瓦砾堆（沿墙根散开的碎块）
 		for i in range(7):
 			var rb2 := MeshInstance3D.new()
-			rb2.mesh = _s_chunk
+			rb2.mesh = _pick_shard(rng)
 			rb2.material_override = _rubble_mat_for(tint) if i % 2 == 0 else dm
 			rb2.scale = Vector3(rng.randf_range(0.6, 1.8), rng.randf_range(0.3, 0.8), rng.randf_range(0.5, 1.5))
 			var off: float = rng.randf_range(-0.6, 0.6) * cell_w
@@ -429,7 +477,7 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 	var cnt: int = 4 if small_only else 12
 	for i in range(cnt):
 		var c2 := MeshInstance3D.new()
-		c2.mesh = _s_chunk
+		c2.mesh = _pick_shard(rng)
 		c2.material_override = dm
 		c2.scale = Vector3(rng.randf_range(0.25, 0.7), rng.randf_range(0.15, 0.4), rng.randf_range(0.25, 0.6))
 		var p0: Vector3 = wp + along_dir * rng.randf_range(-0.4, 0.4) * sw + Vector3(0, rng.randf_range(-0.4, 0.4) * sh, 0) + nrm * 0.25
@@ -460,6 +508,171 @@ func _local_collapse(fi: Dictionary, col: int, row: int, from = null, small_only
 		tw2.tween_callback(p.queue_free)
 
 
+# ======================= 粉碎式解体（物理碎块） =======================
+# 生成一个真正受重力的物理碎块：初始冻结在楼体原位 → 延迟后解冻获得初速度 → 落地碰撞翻滚 → 静止冻结保留成废墟。
+func _spawn_phys_chunk(mesh: Mesh, mat: Material, pos: Vector3, size: Vector3, rot: Vector3, vel: Vector3, spin: Vector3, delay: float, settle := 8.5) -> RigidBody3D:
+	if world == null or not is_instance_valid(world) or not world.is_inside_tree():
+		return null
+	var rb := RigidBody3D.new()
+	rb.mass = clampf(size.x * size.y * size.z * 2.2, 12.0, 1200.0)
+	rb.freeze = true
+	rb.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	rb.linear_damp = 0.06
+	rb.angular_damp = 0.3
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.88
+	pm.bounce = 0.06
+	rb.physics_material_override = pm
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.scale = size
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	rb.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(maxf(size.x * 0.86, 0.1), maxf(size.y * 0.86, 0.1), maxf(size.z * 0.86, 0.1))
+	cs.shape = bs
+	rb.add_child(cs)
+	world.add_child(rb)
+	rb.global_position = pos
+	rb.rotation = rot
+	_track_phys(rb)
+	var tw := rb.create_tween()
+	tw.tween_interval(maxf(delay, 0.02))
+	tw.tween_callback(func():
+		if is_instance_valid(rb):
+			rb.freeze = false
+			rb.linear_velocity = vel
+			rb.angular_velocity = spin
+	)
+	tw.tween_interval(settle)
+	tw.tween_callback(func():
+		if is_instance_valid(rb):
+			rb.freeze = true
+			rb.linear_velocity = Vector3.ZERO
+			rb.angular_velocity = Vector3.ZERO
+	)
+	return rb
+
+
+# 整栋解体：把楼按 楼层×开间 预切成真实碎块（墙板 + 楼板），自下而上逐层脱开坠落，
+# 受爆炸方向推动向反方向倾倒，落地碰撞后堆成锯齿废墟——每块形状/速度/翻滚都随机，每次塌法不一样。
+func _collapse_fragments(from = null) -> void:
+	if world == null or not is_instance_valid(world) or not world.is_inside_tree():
+		return
+	_used_fragments = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + "_frag" + str(Time.get_ticks_usec()))
+	var cx: float = footprint.position.x
+	var cz: float = footprint.position.y
+	var fw: float = footprint.size.x
+	var fd: float = footprint.size.y
+	var H: float = height
+	# 立刻隐藏原来的整块楼体（不再让它整体压扁缩放）
+	for v in visuals:
+		if is_instance_valid(v) and v is Node3D:
+			(v as Node3D).visible = false
+	# 爆炸推力方向：从爆心指向楼中心，上方楼层倒得更远
+	var push := Vector3.ZERO
+	if _has_hit_pos:
+		push = Vector3(cx - _last_hit_pos.x, 0.0, cz - _last_hit_pos.z)
+	if push.length() < 1.5:
+		var a: float = rng.randf_range(0.0, TAU)
+		push = Vector3(cos(a), 0.0, sin(a))
+	push = push.normalized()
+	# 开间：每面最多 2 跨；层数按目标碎块数 ≈40 切
+	var nbx: int = clampi(int(round(fw / 6.5)), 1, 2)
+	var nbz: int = clampi(int(round(fd / 6.5)), 1, 2)
+	var per_floor: int = 2 * nbx + 2 * nbz + 1
+	var nf: int = clampi(int(round(H / 3.3)), 2, 8)
+	nf = clampi(nf, 2, maxi(2, int(44.0 / float(per_floor))))
+	var fh: float = H / float(nf)
+	var wall_t: float = 0.34
+	var slab_t: float = 0.30
+	var base_col: Color = tint.lerp(Color(0.60, 0.58, 0.54), 0.35)
+	var wall_mat_a: StandardMaterial3D = _chunk_mat(base_col)
+	var wall_mat_b: StandardMaterial3D = _chunk_mat(base_col.darkened(0.14))
+	var slab_mat: StandardMaterial3D = _chunk_mat(Color(0.44, 0.43, 0.41).lerp(base_col, 0.22))
+	var shards: Array = Fracture.unit_shards()
+	if _s_shards.is_empty():
+		_s_shards = shards
+	# 先按层收集，底层的先建（先落地形成堆，上层再砸上去）
+	for fi in range(nf):
+		var yc: float = (float(fi) + 0.5) * fh
+		var y0: float = float(fi) * fh
+		var delay0: float = float(fi) * 0.085 + rng.randf_range(0.0, 0.035)
+		var lean: float = lerpf(0.30, 1.0, float(fi) / float(maxf(nf - 1, 1)))
+		var hvel: Vector3 = push * rng.randf_range(0.9, 3.0) * lean
+		# 前后墙（±Z）
+		var bay_wx: float = fw / float(nbx)
+		for bx in range(nbx):
+			for sgn in [-1.0, 1.0]:
+				var sz := Vector3(bay_wx * rng.randf_range(0.84, 0.99), fh * rng.randf_range(0.80, 0.97), wall_t)
+				var p := Vector3(cx - fw * 0.5 + (float(bx) + 0.5) * bay_wx + rng.randf_range(-0.15, 0.15) * bay_wx, yc, cz + sgn * (fd * 0.5 - wall_t * 0.5))
+				var outv := Vector3(0.0, 0.0, sgn * rng.randf_range(0.5, 3.0))
+				var v: Vector3 = hvel + outv + Vector3(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.5, 0.4), 0.0)
+				var w := Vector3(sgn * rng.randf_range(0.3, 1.5), rng.randf_range(-0.7, 0.7), rng.randf_range(-1.7, 1.7))
+				_spawn_phys_chunk(shards[rng.randi() % shards.size()], wall_mat_a if rng.randf() < 0.62 else wall_mat_b, p, sz, Vector3.ZERO, v, w, delay0 + rng.randf_range(0.0, 0.06))
+		# 左右墙（±X）
+		var bay_wz: float = fd / float(nbz)
+		for bz in range(nbz):
+			for sgn in [-1.0, 1.0]:
+				var sz2 := Vector3(wall_t, fh * rng.randf_range(0.80, 0.97), bay_wz * rng.randf_range(0.84, 0.99))
+				var p2 := Vector3(cx + sgn * (fw * 0.5 - wall_t * 0.5), yc, cz - fd * 0.5 + (float(bz) + 0.5) * bay_wz + rng.randf_range(-0.15, 0.15) * bay_wz)
+				var outv2 := Vector3(sgn * rng.randf_range(0.5, 3.0), 0.0, 0.0)
+				var v2: Vector3 = hvel + outv2 + Vector3(0.0, rng.randf_range(-0.5, 0.4), rng.randf_range(-0.4, 0.4))
+				var w2 := Vector3(rng.randf_range(-1.7, 1.7), rng.randf_range(-0.7, 0.7), sgn * rng.randf_range(0.3, 1.5))
+				_spawn_phys_chunk(shards[rng.randi() % shards.size()], wall_mat_a if rng.randf() < 0.62 else wall_mat_b, p2, sz2, Vector3.ZERO, v2, w2, delay0 + rng.randf_range(0.0, 0.06))
+		# 本层楼板整块（砸下来压在碎墙堆上）
+		var slab_sz := Vector3(fw * rng.randf_range(0.86, 0.96), slab_t, fd * rng.randf_range(0.86, 0.96))
+		var slab_p := Vector3(cx + rng.randf_range(-0.25, 0.25), y0 + slab_t * 0.55, cz + rng.randf_range(-0.25, 0.25))
+		var sv: Vector3 = hvel * 0.35 + Vector3(0.0, rng.randf_range(-1.2, 0.2), 0.0)
+		var sw2 := Vector3(rng.randf_range(-0.7, 0.7), rng.randf_range(-0.4, 0.4), rng.randf_range(-0.7, 0.7))
+		_spawn_phys_chunk(shards[rng.randi() % shards.size()], slab_mat, slab_p, slab_sz, Vector3.ZERO, sv, sw2, delay0 + 0.02)
+		# 这一层塌落时扬起的楼层尘团
+		_floor_dust(yc, fh, delay0)
+
+
+# 每层塌落时的一圈尘团（带 0.3~0.6s 延迟，配合楼层碎块落地）
+func _floor_dust(yc: float, fh: float, delay: float) -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(get_instance_id()) + "_fd" + str(Time.get_ticks_usec()) + str(int(yc * 10.0)))
+	var cx: float = footprint.position.x
+	var cz: float = footprint.position.y
+	var fw: float = footprint.size.x
+	var fd: float = footprint.size.y
+	var puffs: int = 5
+	for i in range(puffs):
+		var p := MeshInstance3D.new()
+		p.mesh = _s_mesh
+		p.material_override = _dust_mat_for(tint, 0.42)
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var px: float = cx + rng.randf_range(-0.55, 0.55) * fw
+		var pz: float = cz + rng.randf_range(-0.55, 0.55) * fd
+		var py: float = clampf(yc + rng.randf_range(-0.4, 0.4) * fh, 0.6, height)
+		p.position = Vector3(px, py, pz)
+		p.scale = Vector3.ONE * 0.05
+		p.visible = false
+		world.add_child(p)
+		var s0: float = rng.randf_range(1.6, 2.6) * clampf(fh / 3.2, 0.8, 1.8)
+		var tw := p.create_tween()
+		tw.tween_interval(delay + rng.randf_range(0.0, 0.12))
+		tw.tween_callback(func():
+			if is_instance_valid(p):
+				p.visible = true
+				p.scale = Vector3.ONE * s0
+		)
+		tw.set_parallel(true)
+		tw.tween_property(p, "scale", Vector3.ONE * s0 * rng.randf_range(2.0, 3.0), 1.9).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(p, "position", Vector3(px + rng.randf_range(-2.5, 2.5), py + rng.randf_range(0.8, 2.6), pz + rng.randf_range(-2.5, 2.5)), 1.9)
+		tw.tween_property(p, "transparency", 1.0, 2.0)
+		tw.set_parallel(false)
+		tw.tween_callback(p.queue_free)
+
+
 func take_damage(dmg: float, from = null, _dir := Vector3.ZERO, hit: Variant = null) -> void:
 	if dead:
 		return
@@ -472,9 +685,15 @@ func take_damage(dmg: float, from = null, _dir := Vector3.ZERO, hit: Variant = n
 	set_physics_process(true)
 	if dmg >= 40.0 and hp > 0.0 and world != null and is_instance_valid(world) and world.is_inside_tree():
 		if hit is Vector3:
+			_last_hit_pos = hit
+			_has_hit_pos = true
 			_register_hit(hit, actual, from)
 		else:
 			_impact_fx(dmg)
+	else:
+		if hit is Vector3:
+			_last_hit_pos = hit
+			_has_hit_pos = true
 	if hp <= 0.0:
 		_collapse(from)
 	else:
@@ -540,26 +759,8 @@ func _collapse(from = null) -> void:
 		if c is CollisionShape3D:
 			c.set_deferred("disabled", true)
 	_ensure_res()
-	# 1) 建筑整体下沉压扁
-	var sink := 0.85
-	for v in visuals:
-		if not is_instance_valid(v):
-			continue
-		var vv = v as Node3D
-		if vv == null:
-			continue
-		var sc0: Vector3 = vv.scale
-		var y0: float = vv.position.y
-		var tw := vv.create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(vv, "scale", Vector3(sc0.x * 1.05, sc0.y * 0.16, sc0.z * 1.05), sink).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-		tw.tween_property(vv, "position:y", y0 * 0.18, sink).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-		tw.set_parallel(false)
-		tw.tween_interval(0.15)
-		tw.tween_callback(func():
-			if is_instance_valid(vv):
-				vv.visible = false
-		)
+	# 1) 粉碎式解体：整栋楼切成物理碎块逐层脱开坠落（不再是整块楼体一起缩小压扁）
+	_collapse_fragments(from)
 	# 2) 冲击波、扬尘、碎块、废墟、火光、浓烟
 	_shockwave()
 	_dust_cloud()
@@ -659,9 +860,11 @@ func _debris_burst() -> void:
 	var fd: float = footprint.size.y
 	var dm := _debris_mat_for(tint)
 	var n: int = clampi(int(fw * fd * 0.022), 12, 30)
+	if _used_fragments:
+		n = clampi(n / 2, 5, 12)
 	for i in range(n):
 		var c := MeshInstance3D.new()
-		c.mesh = _s_chunk
+		c.mesh = _pick_shard(rng)
 		var sz := Vector3(rng.randf_range(0.5, 1.9), rng.randf_range(0.22, 0.62), rng.randf_range(0.4, 1.5))
 		c.scale = sz
 		c.material_override = dm if i % 3 != 0 else _s_rubble_mat
@@ -829,24 +1032,26 @@ func _spawn_ruin() -> void:
 	scorch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	scorch.position = Vector3(cx, 0.07, cz)
 	root.add_child(scorch)
-	# 中央废墟堆
+	# 中央废墟堆（粉碎式解体时物理碎块自己会堆成废墟，这里只垫一层矮土包填缝）
 	var rmat := _rubble_mat_for(tint)
 	var m := MeshInstance3D.new()
 	m.mesh = _s_mesh
 	m.material_override = rmat
-	var rr: float = minf(fw, fd) * 0.88
-	m.scale = Vector3(rr, maxf(height * 0.14, 0.8) * 2.0, rr)
-	m.position = Vector3(cx, maxf(height * 0.08, 0.25), cz)
+	var rr: float = minf(fw, fd) * (0.78 if _used_fragments else 0.88)
+	m.scale = Vector3(rr, maxf(height * (0.045 if _used_fragments else 0.14), 0.5) * 2.0, rr)
+	m.position = Vector3(cx, maxf(height * (0.02 if _used_fragments else 0.08), 0.2), cz)
 	root.add_child(m)
 	# 残存的断墙：让废墟看得出是塌了的楼而不是土包
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(str(get_instance_id()))
 	var stubs: int = clampi(int((fw + fd) * 0.14), 4, 9)
+	if _used_fragments:
+		stubs = clampi(stubs / 2, 2, 4)
 	for i in range(stubs):
 		var sw: float = rng.randf_range(1.8, 4.2)
 		var sh: float = rng.randf_range(0.16, 0.42) * height
 		var s := MeshInstance3D.new()
-		s.mesh = _s_chunk
+		s.mesh = _pick_shard(rng) if _used_fragments else _s_chunk
 		var along: bool = rng.randf() < 0.5
 		s.scale = Vector3(sw, sh, rng.randf_range(0.45, 0.9)) if along else Vector3(rng.randf_range(0.45, 0.9), sh, sw)
 		s.material_override = _debris_mat_for(tint)
@@ -860,11 +1065,13 @@ func _spawn_ruin() -> void:
 		s.position = Vector3(px2 + rng.randf_range(-0.15, 0.15) * fw, sh * 0.42, pz2 + rng.randf_range(-0.15, 0.15) * fd)
 		s.rotation = Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.14, 0.14))
 		root.add_child(s)
-	# 碎块
+	# 碎块（粉碎式解体已有物理碎块，这里只补充少量小碎渣）
 	var chunks: int = clampi(int(fw * fd * 0.012), 8, 22)
+	if _used_fragments:
+		chunks = clampi(chunks / 3, 3, 7)
 	for i in range(chunks):
 		var c := MeshInstance3D.new()
-		c.mesh = _s_chunk
+		c.mesh = _pick_shard(rng) if _used_fragments else _s_chunk
 		c.material_override = rmat if i % 2 == 0 else _s_rubble_mat
 		var sz := Vector3(rng.randf_range(0.9, 2.8), rng.randf_range(0.32, 1.15), rng.randf_range(0.9, 2.4))
 		c.scale = sz
